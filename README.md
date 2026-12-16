@@ -35,3 +35,7 @@ A polling interval controls how often the program reads the registry. macOS can 
 The CLI keeps sampling data in memory and writes output to the terminal. It has no network client, background service or telemetry log. It does not change charging settings, write SMC values or enumerate applications. Avoid sharing raw system dumps in issue reports.
 
 MacWatt cannot resolve electrical ripple or fast transient faults. Its adapter efficiency estimate comes from an OS energy model. It cannot replace an AC power meter.
+
+## License
+
+MacWatt is licensed under the [GNU General Public License v3.0](LICENSE) (SPDX: `GPL-3.0-only`).
