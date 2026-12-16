@@ -2,10 +2,10 @@
 
 Read-only power diagnostics for Apple Silicon MacBooks. MacWatt provides a macOS menu bar app and a command-line tool. The core is written in Rust with an Objective-C bridge to macOS interfaces and a SwiftUI front end.
 
-## Features in v0.2.1
+## Features in v0.3.1
 
 - Show DC input power when connected to an adapter and system load on battery.
-- Poll AppleSMC once per second and chart the last 60 seconds of readings in memory.
+- Poll AppleSMC every five seconds in the background by default and every second while the panel or dashboard is open. Keep a 60-second chart in memory.
 - Reuse battery metadata for up to 10 seconds while live readings remain valid and the power source stays the same.
 - Fit the panel to the available screen height and scroll when needed. Closing the panel releases its SwiftUI view while menu bar monitoring continues.
 - Display battery power, charge status, temperature and cycle count when available.
@@ -13,6 +13,10 @@ Read-only power diagnostics for Apple Silicon MacBooks. MacWatt provides a macOS
 - Measure observed telemetry update intervals with the CLI.
 
 Available readings depend on the Mac, power state and macOS version. The initial CLI implementation was tested on an M5 MacBook Air.
+
+## Development builds
+
+Until the first stable release, build MacWatt locally from source. Public ZIP downloads and SHA-256 checksums are reserved for stable releases. Current builds use ad-hoc signing and have only been tested on one M5 MacBook Air.
 
 ## Requirements
 
@@ -35,7 +39,15 @@ open build/MacWatt.app
 
 The build creates and ad-hoc signs the app. Click the wattage in the menu bar to open the power summary. Select **Sensor details** to scan AppleSMC, IOHID and IOReport in the background. Use **Rescan** to update those diagnostics, **Compact** to return to the summary and **Quit** to exit.
 
-The source label shows **AppleSMC** when live power readings pass validation. If required readings are missing or inconsistent, MacWatt falls back to **IORegistry** when available. The chart resets on fallback, a change of power source or a gap longer than 2.5 seconds. Battery percentage, cycle count and adapter limit come from macOS separately. **IORegistry data age** applies to the registry snapshot.
+The source label shows **AppleSMC** when live power readings pass validation. If required readings are missing or inconsistent, MacWatt falls back to **IORegistry** when available. The chart resets on fallback, a change of power source or a gap longer than 2.5 seconds (6 seconds in Eco mode). Battery percentage, cycle count and adapter limit come from macOS separately. **IORegistry data age** applies to the registry snapshot.
+
+### Dashboard
+
+- **Settings** offers optional Launch at Login. Place the app in Applications first. In Eco mode a fully obscured dashboard returns to background polling when the panel is closed. Automatic sampling pauses during display sleep and resumes with a new snapshot on wake.
+- **Energy** integrates successive live readings over elapsed time. The app skips missing readings, long gaps and power-source transitions. Input, system and battery energy overlap. Do not add them together.
+- **Charger & battery** shows sampled voltage statistics, the largest observed voltage decrease across a current rise of at least 0.1 A and the battery bank spread. A voltage change above 1 V starts a new voltage series. These observations cannot isolate cable resistance or establish charger quality.
+- **Sensor explorer** runs the bundled read-only Probe on demand. Use **USB-PD snapshot** for a registry snapshot or **Full scan** for three rounds of advanced diagnostics. The snapshot is static. Check the selected profile against the winning option because controllers may retain older contracts.
+- **Reset session** clears accumulated statistics. The rolling chart remains available. Turn off **Eco** for one-second background polling until the app quits. Short events may be missed at either rate.
 
 ### Verify live monitoring
 
@@ -86,6 +98,7 @@ The tools read sensor data without changing charging settings or writing SMC val
 
 ## Documentation
 
+- [Research notes](docs/Research-0.3.md) cover validation and limitations.
 - [Sensor notes](SENSORS.md) explain fields, units and timing.
 - [Hardware validation](docs/Hardware-validation.md) describes measured scope and unresolved channels.
 - [Interactive preview](docs/MacWatt-Preview.html) uses simulated values and can be opened locally.

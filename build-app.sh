@@ -15,6 +15,8 @@ done
 xcrun swiftc -module-cache-path "$PWD/build/ModuleCache" -parse-as-library -O -import-objc-header app/Bridge.h app/MacWatt.swift \
     "$tmp/libengine.a" "$tmp/hardware.o" "$tmp/sensors.o" -framework IOKit -framework Foundation \
     -o "$app/Contents/MacOS/MacWatt"
+"${RUSTC:-rustc}" --edition=2021 -O main.rs -C link-arg="$tmp/sensors.o" -C link-arg="$tmp/hardware.o" -l framework=Foundation -l framework=IOKit -l objc -o "$app/Contents/MacOS/Probe"
+codesign --force --sign - "$app/Contents/MacOS/Probe"
 mkdir -p "$app/Contents/Resources"
 xcrun swiftc -module-cache-path "$PWD/build/ModuleCache" app/Icon.swift -o "$tmp/icon"
 "$tmp/icon" "$app/Contents/Resources/MacWatt.icns"

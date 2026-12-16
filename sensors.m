@@ -93,6 +93,7 @@ void discover(void){
  @autoreleasepool {
  if(!service)return;
  inspect_nodes();
+ if(num(prop(@"ExternalConnected"))==1){
  NSDictionary *a=prop(@"AdapterDetails");
  for(NSString *k in @[@"Watts",@"AdapterVoltage",@"Current",@"UsbHvcHvcIndex"]) if(a[k]) printLine(@"%@ %lld",k,num(a[k]));
  for(NSDictionary *m in a[@"UsbHvcMenu"]) printLine(@"menu %lld %lld mV %lld mA",num(m[@"Index"]),num(m[@"MaxVoltage"]),num(m[@"MaxCurrent"]));
@@ -114,6 +115,7 @@ void discover(void){
  }
  NSDictionary *d=CFBridgingRelease(IOPSCopyExternalPowerAdapterDetails());
  for(NSString *k in @[@"Watts",@"AdapterVoltage",@"Current"]) if(d[k]) printLine(@"IOPS %@ %lld",k,num(d[k]));
+ }
  CFTypeRef info=IOPSCopyPowerSourcesInfo();
  if(info){
  NSArray *list=CFBridgingRelease(IOPSCopyPowerSourcesList(info));
