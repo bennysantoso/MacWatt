@@ -6,3 +6,6 @@
 *.log
 *.csv
 .env
+
+# Local diagnostics and temporary builds
+/work/

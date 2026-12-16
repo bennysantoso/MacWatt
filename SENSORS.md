@@ -32,3 +32,9 @@ The Rust sampler uses a monotonic clock, skips missed deadlines and breaks chang
 - [Apple IOPowerSources](https://developer.apple.com/documentation/iokit/1523839-iopscopypowersourcesinfo)
 - [Linux USB PD field definitions](https://github.com/torvalds/linux/blob/master/include/linux/usb/pd.h)
 - Related implementations include [macpow](https://github.com/k06a/macpow), [Stats](https://github.com/exelban/stats), [chargestat](https://github.com/tjdcs/chargestat) and [ytomasch/macwatt](https://github.com/ytomasch/macwatt). This repository is an independent project.
+
+## Advanced providers
+
+The separate hardware.rs module consumes a synchronous native callback from hardware.m. It tracks numeric, changing, missing and zero-only channels separately. Use --discover for the inventory. A question mark marks inferred units. Unmapped scalar types (flt, ioft, si32 and similar) identify encodings only. A device can expose many aliases for the same measurement. Do not sum overlapping power or temperature groups.
+
+See [Hardware validation](docs/Hardware-validation.md) for actual scope, measured results and unresolved channels.

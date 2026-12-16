@@ -39,3 +39,18 @@ MacWatt cannot resolve electrical ripple or fast transient faults. Its adapter e
 ## License
 
 MacWatt is licensed under the [GNU General Public License v3.0](LICENSE) (SPDX: `GPL-3.0-only`).
+
+## Advanced hardware diagnostics
+
+Run these from a normal user Terminal on Apple Silicon.
+
+```sh
+./macwatt --hardware
+./macwatt --discover 5 1000
+```
+
+Both take an initial battery snapshot and then use AppleSMC, IOHID and IOReport in process. The first prints a summary. The second includes each selected key, service or channel. Optional arguments are rounds (1–120, default 3) and **sleep between rounds** in milliseconds (100–5000, default 1000). Sensor calls add time. The original positional benchmark still measures only the battery pathway.
+
+The advanced path is opt-in, uses undocumented interfaces and refuses root execution. Restricted processes may lose one or all providers. Exit status 1 signals no usable advanced readings and 2 signals invalid arguments. Keep the ordinary battery mode available on unsupported systems.
+
+[Validation notes](docs/Hardware-validation.md) · [Interactive design preview](docs/MacWatt-Preview.html) (open the HTML locally, simulated values).

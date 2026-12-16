@@ -1,3 +1,4 @@
+mod hardware;
 // Single-threaded. The Objective-C bridge fills one element per entry, in this order.
 use std::{env, process, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
@@ -120,6 +121,24 @@ fn benchmark(ms: u64, secs: u64) {
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("--hardware" | "--discover")) {
+        let rounds = args.get(1).map_or(3, |v| v.parse().unwrap_or(0));
+        let ms = args.get(2).map_or(1000, |v| v.parse().unwrap_or(0));
+        if args.len() > 3 || !(1..=120).contains(&rounds) || !(100..=5000).contains(&ms) {
+            eprintln!("usage: macwatt --hardware|--discover [rounds 1..120] [pause ms 100..5000]");
+            process::exit(2);
+        }
+        if let Some(frame) = read() {
+            unsafe { discover() };
+            show(frame);
+            unsafe { close_sensor() };
+        }
+        if !hardware::scan(args[0] == "--discover", rounds, ms) {
+            eprintln!("No advanced sensor data available in this execution context");
+            process::exit(1);
+        }
+        return;
+    }
     let ms = args.first().map_or(1000, |s| s.parse::<u64>().unwrap_or(0));
     let secs = args.get(1).map_or(0, |s| s.parse::<u64>().unwrap_or(u64::MAX));
     if ![1000, 500, 100, 50, 10].contains(&ms) || secs > 600 || args.len() > 2 {
