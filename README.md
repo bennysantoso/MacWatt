@@ -1,19 +1,52 @@
 # MacWatt
 
-Read-only power diagnostics for Apple Silicon MacBooks. MacWatt is a Rust command-line prototype with a small Objective-C bridge to IOKit and Foundation.
+Read-only power diagnostics for Apple Silicon MacBooks. MacWatt provides a macOS menu bar app and a command-line tool. The core is written in Rust with an Objective-C bridge to macOS interfaces and a SwiftUI front end.
 
-## What it shows
+## Features in v0.2.0
 
-- DC input voltage, current and power alongside system load and battery power
-- Charger rating, the selected macOS power option and fixed USB Power Delivery profiles
-- Battery charge state, temperature, cycle count and voltage spread across banks
-- Update age, observed refresh intervals, missed polling deadlines and sampler CPU usage
+- Show DC input power when connected to an adapter and system load on battery.
+- Poll AppleSMC once per second and chart the last 60 seconds of readings in memory.
+- Display battery power, charge status, temperature and cycle count when available.
+- Inspect adapter limits, battery bank voltage spread and experimental sensor data.
+- Measure observed telemetry update intervals with the CLI.
 
-Availability varies by hardware, power state and macOS version. The initial implementation was tested on an M5 MacBook Air. See [Sensor notes](SENSORS.md) for units and interpretation.
+Available readings depend on the Mac, power state and macOS version. The initial CLI implementation was tested on an M5 MacBook Air.
+
+## Requirements
+
+- Apple Silicon Mac with macOS 14 or later for the menu bar app
+- Xcode Command Line Tools, including clang and Swift
+- Stable Rust compiler (`rustc`) on PATH
+
+No Cargo dependencies or administrator privileges are required. Set `RUSTC` to use a compiler outside PATH.
 
 ## Build and run
 
-Use macOS with Apple Command Line Tools and a current stable Rust compiler. No Cargo dependencies or administrator privileges are required.
+Run commands from the repository root.
+
+### Menu bar app
+
+```sh
+sh build-app.sh
+open build/MacWatt.app
+```
+
+The build creates and ad-hoc signs the app. Click the wattage in the menu bar to open the power summary. Select **Sensor details** to scan AppleSMC, IOHID and IOReport in the background. Use **Rescan** to update those diagnostics, **Compact** to return to the summary and **Quit** to exit.
+
+The source label shows **AppleSMC** when live power readings pass validation. If required readings are missing or inconsistent, MacWatt falls back to **IORegistry** when available. The chart resets on fallback, a change of power source or a gap longer than 2.5 seconds. Battery percentage, cycle count and adapter limit come from macOS separately. **IORegistry data age** applies to the registry snapshot.
+
+### Verify live monitoring
+
+Run these checks as a normal user after building the app.
+
+```sh
+./build/MacWatt.app/Contents/MacOS/MacWatt --check-live
+./build/MacWatt.app/Contents/MacOS/MacWatt --check
+```
+
+`--check-live` monitors 16 updates over about 15 seconds. It reports the number of valid AppleSMC samples, observed wattage changes and mean and maximum intervals in seconds. A steady reading can be valid. The interval measures app updates and does not establish the hardware sampling rate. `--check` runs a separate diagnostic scan and summarizes sensor availability.
+
+### Command line
 
 ```sh
 sh build.sh --test
@@ -21,36 +54,40 @@ sh build.sh --test
 ./macwatt 500 155
 ```
 
-The first command builds the CLI and runs its unit test. The second takes one snapshot. The third polls every 500 milliseconds for 155 seconds and prints summary statistics. To select a compiler outside PATH, set RUSTC to the path of rustc.
+The build command compiles the CLI and runs the CLI and app bridge unit tests. Running without arguments takes a snapshot. The last example polls every 500 milliseconds for 155 seconds and prints timing statistics.
 
-| Argument | Values | Default |
+| Argument | Accepted values | Default |
 | --- | --- | --- |
 | Poll period in milliseconds | 1000, 500, 100, 50, 10 | 1000 |
-| Duration in seconds | 0 through 600 | 0, snapshot only |
+| Duration in seconds | 0–600 | 0, snapshot only |
 
-A polling interval controls how often the program reads the registry. macOS can publish updates much less frequently. Allow time for at least two changes before interpreting the interval statistics.
+Polling frequency can exceed the rate at which macOS publishes new values. Allow at least two observed changes before interpreting interval statistics.
 
-## Privacy and limits
-
-The CLI keeps sampling data in memory and writes output to the terminal. It has no network client, background service or telemetry log. It does not change charging settings, write SMC values or enumerate applications. Avoid sharing raw system dumps in issue reports.
-
-MacWatt cannot resolve electrical ripple or fast transient faults. Its adapter efficiency estimate comes from an OS energy model. It cannot replace an AC power meter.
-
-## License
-
-MacWatt is licensed under the [GNU General Public License v3.0](LICENSE) (SPDX: `GPL-3.0-only`).
-
-## Advanced hardware diagnostics
-
-Run these from a normal user Terminal on Apple Silicon.
+### Advanced diagnostics
 
 ```sh
 ./macwatt --hardware
 ./macwatt --discover 5 1000
 ```
 
-Both take an initial battery snapshot and then use AppleSMC, IOHID and IOReport in process. The first prints a summary. The second includes each selected key, service or channel. Optional arguments are rounds (1–120, default 3) and **sleep between rounds** in milliseconds (100–5000, default 1000). Sensor calls add time. The original positional benchmark still measures only the battery pathway.
+These modes take an initial battery snapshot when available and query AppleSMC, IOHID and IOReport. `--hardware` prints a summary and `--discover` includes selected keys, services and channels. Optional arguments specify rounds (1–120, default 3) and sleep between rounds in milliseconds (100–5000, default 1000). Sensor calls add time.
 
-The advanced path is opt-in, uses undocumented interfaces and refuses root execution. Restricted processes may lose one or all providers. Exit status 1 signals no usable advanced readings and 2 signals invalid arguments. Keep the ordinary battery mode available on unsupported systems.
+Run as a normal user. The advanced path uses undocumented interfaces and refuses root execution. Exit status 1 indicates unavailable data and 2 indicates invalid arguments. For an independent probe, run `sh tools/Check-Sensors.command`.
 
-[Validation notes](docs/Hardware-validation.md) · [Interactive design preview](docs/MacWatt-Preview.html) (open the HTML locally, simulated values).
+## Reading the data
+
+The CLI reports input voltage, current and power alongside system load and signed battery power. Charger ratings and USB Power Delivery profiles may be available. Actual draw can be below the negotiated limit.
+
+Some sensor units are inferred and some channels may be missing, stale or duplicated. Avoid summing overlapping channels. MacWatt cannot measure electrical ripple, fast transients or direct wall power. Its adapter efficiency estimate depends on OS energy fields.
+
+The tools read sensor data without changing charging settings or writing SMC values. Avoid sharing raw system dumps in issue reports.
+
+## Documentation
+
+- [Sensor notes](SENSORS.md) explain fields, units and timing.
+- [Hardware validation](docs/Hardware-validation.md) describes measured scope and unresolved channels.
+- [Interactive preview](docs/MacWatt-Preview.html) uses simulated values and can be opened locally.
+
+## License
+
+MacWatt is licensed under the [GNU General Public License v3.0](LICENSE) (SPDX: `GPL-3.0-only`).

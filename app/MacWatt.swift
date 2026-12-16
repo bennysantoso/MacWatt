@@ -9,12 +9,41 @@ private func number(_ x: Double, _ unit: String, _ digits: Int = 1) -> String {
 extension Power {
     var plugged: Bool { external == 1 }
     var age: Double { Date().timeIntervalSince1970 - updated }
-    var fresh: Bool { (0...90).contains(age) && (external == 1 || external == 0) }
+    var live: Bool { smc == 1 }
+    var fresh: Bool { (live || (0...90).contains(age)) && (external == 1 || external == 0) }
     var watts: Double { fresh ? (plugged ? input : load) : .nan }
     var status: String {
-        guard fresh else { return "Menunggu data baru" }
-        if !plugged { return "Daya baterai" }
-        return charging == 1 ? "Mengisi" : "Adaptor terhubung"
+        guard fresh else { return "Waiting for data" }
+        if !plugged { return "On battery" }
+        if live && battery < -0.1 { return "Discharging" }
+        return (live ? battery > 0.1 : charging == 1) ? "Charging" : "Adapter connected"
+    }
+}
+
+private struct Point {
+    let time: Date
+    let watts: Double
+}
+
+private struct Trend: View {
+    let points: [Point]
+    let tint: Color
+    var body: some View {
+        Canvas { ctx, size in
+            guard let end = points.last?.time else { return }
+            let ceiling = max(1, points.map(\.watts).max() ?? 1)
+            var path = Path()
+            for (i, sample) in points.enumerated() {
+                let x = size.width * (1 - end.timeIntervalSince(sample.time) / 60)
+                let y = size.height * (1 - sample.watts / ceiling)
+                let point = CGPoint(x:x, y:y)
+                if i == 0 { path.move(to:point) } else { path.addLine(to:point) }
+                if i == points.count - 1 {
+                    ctx.fill(Path(ellipseIn:CGRect(x:x-3,y:y-3,width:6,height:6)),with:.color(tint))
+                }
+            }
+            ctx.stroke(path, with:.color(tint), lineWidth:2)
+        }.frame(height:34).padding(.vertical,4)
     }
 }
 
@@ -26,15 +55,29 @@ final class Monitor: ObservableObject {
     @Published var busy = false
     @Published var advanced = false
     private let worker = DispatchQueue(label: "MacWatt.sensor", qos: .utility)
+    private let diagnostic = DispatchQueue(label: "MacWatt.diagnostics", qos: .utility)
+    @Published fileprivate var history: [Point] = []
     private var reading = false
-    private var timer: Timer?
+    private let timer = DispatchSource.makeTimerSource(queue: .main)
 
     init() {
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        timer.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.refresh() }
+        timer.resume()
+    }
+
+    private func accept(_ result: Power?) {
+        let now = Date()
+        if power?.external != result?.external || result?.live != true ||
+            !(0...2.5).contains(now.timeIntervalSince(history.last?.time ?? now)) {
+            history.removeAll()
         }
-        timer?.tolerance = 1
+        if let sample = result, sample.live, sample.watts.isFinite {
+            history.removeAll { now.timeIntervalSince($0.time) > 60 }
+            if let last = history.last, now.timeIntervalSince(last.time) < 0.5 { history.removeLast() }
+            history.append(Point(time:now, watts:sample.watts))
+        }
+        power = result
     }
 
     func refresh() {
@@ -44,7 +87,7 @@ final class Monitor: ObservableObject {
             var raw = Power()
             let result: Power? = mw_power(&raw) == 1 ? raw : nil
             DispatchQueue.main.async {
-                self.power = result
+                self.accept(result)
                 self.reading = false
             }
         }
@@ -53,7 +96,7 @@ final class Monitor: ObservableObject {
     func scan() {
         guard !busy else { return }
         busy = true
-        worker.async {
+        diagnostic.async {
             var raw = Detail()
             mw_detail(&raw)
             let result = raw
@@ -86,57 +129,63 @@ struct Panel: View {
     @ViewBuilder private func summary(_ p: Power) -> some View {
         card {
             HStack {
-                Text(p.plugged ? "Masukan DC" : "Beban sistem")
+                Text(p.plugged ? "DC input" : "System load")
                 Spacer()
                 if p.plugged && p.limit.isFinite {
-                    Text("Batas " + number(p.limit," W")).foregroundStyle(sky)
+                    Text("Limit " + number(p.limit," W")).foregroundStyle(sky)
                 }
             }.font(.callout)
-            Text(number(p.watts, " W")).font(.system(size: 36, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+            HStack(alignment:.firstTextBaseline) {
+                Text(number(p.watts, " W")).font(.system(size:36,weight:.semibold,design:.rounded)).monospacedDigit()
+                Spacer()
+                Label(p.live ? "AppleSMC · 1 s" : "IORegistry",systemImage:p.live ? "waveform" : "clock")
+                    .font(.caption).foregroundStyle(p.live ? mint : .orange)
+                    .help("MacWatt polls once per second. Individual sensors may update less often.")
+            }
             if p.fresh {
-                Text(number(p.plugged ? p.voltage : p.packVoltage, " V", 2) + "   ×   " +
-                     number(p.plugged ? p.current : p.packCurrent, " A", 3))
-                    .foregroundStyle(.secondary)
-                if p.plugged && p.input > 0 && p.battery >= 0 && p.load >= 0 &&
-                    abs(p.input - p.battery - p.load) < 0.05 {
-                    GeometryReader { g in
-                        HStack(spacing: 2) {
-                            Capsule().fill(mint).frame(width: max(0,g.size.width-2) * min(1,p.battery/p.input))
-                            Capsule().fill(sky)
-                        }
-                    }.frame(height: 6)
-                }
                 HStack {
-                    Text("Baterai " + number(p.battery," W")).foregroundStyle(mint)
+                    Text(number(p.plugged ? p.voltage : p.packVoltage, " V", 2) + "   ·   " +
+                         number(p.plugged ? p.current : p.packCurrent, " A", 3)).monospacedDigit()
                     Spacer()
-                    Text("Sistem " + number(p.load," W")).foregroundStyle(sky)
+                    if p.live { Text("60 s").font(.caption) }
+                }.foregroundStyle(.white.opacity(0.78))
+                if p.live { Trend(points:model.history,tint:p.plugged ? mint : sky) }
+                HStack {
+                    Text("Battery " + (p.battery > 0 ? "+" : "") + number(p.battery," W")).foregroundStyle(mint)
+                    Spacer()
+                    Text("System " + number(p.load," W")).foregroundStyle(sky)
                 }.monospacedDigit()
             }
         }
         card {
-            line("Baterai", p.status + " · " + number(p.percent, "%", 0))
-            line("Suhu baterai", number(p.temperature," °C"))
-            line("Siklus", number(p.cycles,"",0))
-            line("Usia data baterai", p.age >= 0 ? number(p.age, " dtk",0) : "—")
+            line("Battery", p.status + " · " + number(p.percent, "%", 0))
+            line("Battery temperature", number(p.temperature," °C"))
+            line("Cycle count", number(p.cycles,"",0))
+            line("IORegistry data age", p.age >= 0 ? number(p.age, " s",0) : "—")
         }
     }
 
     private var diagnostics: some View {
         card {
             HStack {
-                Text("Diagnostik").bold()
+                Text("Diagnostics").bold()
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
-                Button("Pindai ulang") { model.scan() }.disabled(model.busy)
+                Button("Rescan") { model.scan() }.disabled(model.busy)
             }
             if let d = model.detail, let time = model.scanned {
-                line("Estimasi Tp / Te / Tg", [d.tp,d.te,d.tg].map { number($0,"",0) }.joined(separator:" / ") + " °C")
+                line("Tp / Te / Tg estimates", [d.tp,d.te,d.tg].map { number($0,"",0) }.joined(separator:" / ") + " °C")
                 line("GPU · IOReport", number(d.gpu," W",3))
                 line("CPU · IOReport", number(d.cpu," W",3))
-                line("Selisih bank", number(d.spread," mV",0))
-                line("SMC / HID / Energi", [d.smc,d.hid,d.energy].map { number($0,"",0) }.joined(separator:" / "))
-                Text("Pindai " + time.formatted(date:.omitted,time:.standard) + " · — data tidak tersedia")
+                if let p = model.power, p.bank1.isFinite {
+                    let banks = [p.bank1,p.bank2,p.bank3]
+                    line("Banks · mV",banks.map {number($0,"",0)}.joined(separator:" / "))
+                    line("Bank spread",number(max(p.bank1,p.bank2,p.bank3)-min(p.bank1,p.bank2,p.bank3)," mV",0))
+                } else {
+                    line("Bank spread at scan", number(d.spread," mV",0))
+                }
+                line("SMC / HID / Energy", [d.smc,d.hid,d.energy].map { number($0,"",0) }.joined(separator:" / "))
+                Text("Last scan " + time.formatted(date:.omitted,time:.standard) + " · — unavailable")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -147,20 +196,21 @@ struct Panel: View {
             HStack {
                 Image(systemName:"bolt.fill").foregroundStyle(mint)
                 Text("MacWatt").font(.title3.bold())
+                Text(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { model.refresh() } label: { Image(systemName:"arrow.clockwise") }
-                    .buttonStyle(.plain).help("Baca ulang data baterai")
+                    .buttonStyle(.plain).help("Refresh readings")
             }
             if let p = model.power { summary(p) }
-            else { Text("Data baterai belum tersedia").padding() }
+            else { Text("Waiting for battery data").padding() }
             if model.advanced { diagnostics }
             HStack {
-                Button(model.advanced ? "Ringkas" : "Detail sensor") {
+                Button(model.advanced ? "Compact" : "Sensor details") {
                     model.advanced.toggle()
                     if model.advanced { model.scan() }
                 }
                 Spacer()
-                Button("Keluar") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
             }
         }
         .padding(16).frame(width: 360)
@@ -175,6 +225,30 @@ struct Panel: View {
 struct MacWattApp: App {
     @StateObject private var monitor = Monitor()
     init() {
+        if CommandLine.arguments.contains("--check-live") {
+            let start = DispatchTime.now()
+            var n = 0, changes = 0, previous = Double.nan
+            var times = [Double]()
+            let probe = Monitor()
+            let observer = probe.$power.dropFirst().sink { result in
+                let t = Double(DispatchTime.now().uptimeNanoseconds-start.uptimeNanoseconds)/1e9
+                times.append(t)
+                if let p = result, p.live {
+                    n += 1
+                    if previous.isFinite && previous != p.watts { changes += 1 }
+                    previous = p.watts
+                } else { previous = .nan }
+                if times.count == 16 {
+                    let gaps = zip(times.dropFirst(),times).map { $0.0 - $0.1 }
+                    print("SMC samples",n,"changes",changes,"mean interval",gaps.reduce(0,+)/15,"max interval",gaps.max() ?? 0)
+                    exit(n == 16 ? 0 : 1)
+                }
+            }
+            withExtendedLifetime((probe, observer)) {
+                RunLoop.main.run(until: Date().addingTimeInterval(25))
+            }
+            exit(2)
+        }
         if CommandLine.arguments.contains("--check") {
             var p = Power()
             let ok = mw_power(&p) == 1
@@ -186,13 +260,13 @@ struct MacWattApp: App {
     }
     var body: some Scene {
         MenuBarExtra {
-            Panel(model: monitor)
+            Panel(model: monitor).environment(\.locale, Locale(identifier: "en_US"))
         } label: {
             let p = monitor.power
             HStack(spacing: 3) {
                 Image(systemName: p?.plugged == true ? "bolt.fill" : "battery.75percent")
                 Text(number(p?.watts ?? .nan," W")).monospacedDigit()
-            }.help(p?.plugged == true ? "MacWatt · Masukan DC" : "MacWatt · Beban sistem")
+            }.help(p?.plugged == true ? "MacWatt · DC input" : "MacWatt · System load")
         }.menuBarExtraStyle(.window)
     }
 }

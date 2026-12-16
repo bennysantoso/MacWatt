@@ -5,6 +5,7 @@ extern "C" {
     fn sample(out: *mut i64, len: usize) -> i32;
     fn close_sensor();
     fn cpu_seconds() -> f64;
+    fn smc_live(values: *mut f64, count: usize);
     fn adapter_limit() -> f64;
 }
 
@@ -13,6 +14,7 @@ pub struct Power {
     voltage: f64, current: f64, input: f64, battery: f64, load: f64,
     pack_voltage: f64, pack_current: f64, updated: f64, external: f64,
     charging: f64, percent: f64, cycles: f64, temperature: f64, limit: f64,
+    smc: f64, bank1: f64, bank2: f64, bank3: f64,
 }
 
 #[no_mangle]
@@ -24,12 +26,17 @@ pub unsafe extern "C" fn mw_power(out: *mut Power) -> i32 {
     close_sensor();
     if ok != 1 { return 0; }
     let v = |i: usize| if x[i] == i64::MIN { f64::NAN } else { x[i] as f64 };
-    out.write(Power {
+    let mut frame = Power {
         voltage: v(0)/1000., current: v(1)/1000., input: v(2)/1000.,
         battery: v(3)/1000., load: v(4)/1000., pack_voltage: v(8)/1000.,
         pack_current: v(9)/1000., updated: v(10), external: v(11),
         charging: v(12), percent: v(13), cycles: v(14), temperature: v(15)/100., limit,
-    });
+        smc: 0., bank1: f64::NAN, bank2: f64::NAN, bank3: f64::NAN,
+    };
+    let mut live = [f64::NAN; 11];
+    smc_live(live.as_mut_ptr(), live.len());
+    frame.apply(live);
+    out.write(frame);
     1
 }
 
@@ -42,4 +49,91 @@ pub struct Detail {
 #[no_mangle]
 pub unsafe extern "C" fn mw_detail(out: *mut Detail) {
     if !out.is_null() { out.write(hardware::detail()); }
+}
+
+impl Power {
+    // Keep a complete registry fallback on missing keys or an inconsistent transition.
+    // PSTR is a separate system estimate, not guaranteed to equal PDTR - B0AP.
+    fn apply(&mut self, data: [f64; 11]) {
+        let [v, i, input, system, mv, ma, mw, temp, b1, b2, b3] = data;
+        let online = self.external == 1.;
+        if !(online || self.external == 0.) || !(0.01..=300.).contains(&system)
+            || !(1000.0..=30000.).contains(&mv) || !(-30000.0..=30000.).contains(&ma)
+            || !(-300000.0..=300000.).contains(&mw) {
+            return;
+        }
+        if online && (!(4.0..=50.).contains(&v) || !(0.0..=10.).contains(&i)
+            || !(0.01..=300.).contains(&input) || (v*i-input).abs()>0.15+input*0.05) {
+            return;
+        }
+        if !online && (mw>0. || input>0.5) { return; }
+        self.smc=1.;
+        self.voltage=if online {v} else {0.};
+        self.current=if online {i} else {0.};
+        self.input=if online {input} else {0.};
+        self.load=system;
+        self.battery=mw/1000.;
+        self.pack_voltage=mv/1000.;
+        self.pack_current=ma/1000.;
+        self.temperature=if (1.0..=100.).contains(&temp) {temp} else {f64::NAN};
+        if [b1,b2,b3].iter().all(|b| (1000.0..=5500.).contains(b))
+            && (b1+b2+b3-mv).abs()<=25. {
+            self.bank1=b1; self.bank2=b2; self.bank3=b3;
+        }
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    const AC: [f64;11] = [20.,0.5,10.,6.,12000.,333.,4000.,29.,4000.,4002.,3998.];
+
+    fn frame(online: bool) -> Power {
+        // All fields are f64, and zero is valid for the initial flags.
+        let mut p: Power = unsafe { std::mem::zeroed() };
+        p.external = if online {1.} else {0.};
+        p.input = 7.;
+        p.bank1 = f64::NAN;
+        p
+    }
+
+    #[test]
+    fn charging_units() {
+        let mut p = frame(true);
+        p.apply(AC);
+        assert_eq!((p.smc,p.input,p.pack_voltage,p.pack_current,p.battery,p.bank1),
+                   (1.,10.,12.,0.333,4.,4000.));
+    }
+
+    #[test]
+    fn discharge_retains_sign() {
+        let mut p = frame(false);
+        p.apply([0.,0.,0.,6.,12000.,-500.,-6000.,29.,4000.,4000.,4000.]);
+        assert_eq!((p.smc,p.input,p.load,p.battery),(1.,0.,6.,-6.));
+    }
+
+    #[test]
+    fn inconsistent_or_missing_keeps_registry() {
+        for (index,value) in [(2,25.),(3,f64::NAN),(5,f64::NAN),(0,0.)] {
+            let mut data = AC;
+            data[index] = value;
+            let mut p = frame(true);
+            p.apply(data);
+            assert_eq!((p.smc,p.input),(0.,7.));
+        }
+        let mut p = frame(false);
+        p.apply(AC);
+        assert_eq!(p.smc,0.);
+    }
+
+    #[test]
+    fn invalid_optional_values_do_not_hide_power() {
+        let mut data = AC;
+        data[7] = f64::NAN;
+        data[8] = 3000.;
+        let mut p = frame(true);
+        p.apply(data);
+        assert!(p.temperature.is_nan() && p.bank1.is_nan());
+        assert_eq!(p.smc,1.);
+    }
 }

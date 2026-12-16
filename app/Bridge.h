@@ -1,9 +1,10 @@
 #include <stdint.h>
 #include <stddef.h>
-// All calls run on one serial worker. Missing numbers are NaN.
+// Power and detail each run on a dedicated serial queue. Missing numbers are NaN.
 typedef struct {
     double voltage, current, input, battery, load, packVoltage, packCurrent;
     double updated, external, charging, percent, cycles, temperature, limit;
+    double smc, bank1, bank2, bank3;
 } Power;
 typedef struct {
     double tp, te, tg, gpu, cpu, spread, smc, hid, energy;

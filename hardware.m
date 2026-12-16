@@ -73,27 +73,75 @@ static NSArray *inventory(io_connect_t port) {
            count,failed,duplicates,(unsigned long)selected.count);
     return selected;
 }
+static double readScalar(io_connect_t port, Key k) {
+    Message out;
+    double v=NAN;
+    if (k.size && request(port,(Message){.key=k.key,.size=k.size,.op=5},&out)) {
+        if (k.type=='flt ') {
+            float f;
+            memcpy(&f,out.data,sizeof(f));
+            v=f;
+        } else {
+            // Apple Silicon scalar payloads are little endian. #KEY alone uses BE.
+            uint64_t raw=0;
+            memcpy(&raw,out.data,k.size);
+            if (k.type=='ioft') { v=(int64_t)raw/65536.0; }
+            else if (k.type=='si16') v=(int16_t)raw;
+            else if (k.type=='si32') v=(int32_t)raw;
+            else v=raw;
+        }
+    }
+    return v;
+}
+
+// Owned exclusively by the menu bar sampler queue. Never enumerate the keyspace here.
+// The fixed order and encodings match app/bridge.rs.
+void smc_live(double *values, size_t count) {
+    static const Key expected[] = {
+        {'VD0R',4,'flt '}, {'ID0R',4,'flt '}, {'PDTR',4,'flt '}, {'PSTR',4,'flt '},
+        {'B0AV',2,'ui16'}, {'B0AC',2,'si16'}, {'B0AP',4,'si32'}, {'TB0T',4,'flt '},
+        {'BC1V',2,'ui16'}, {'BC2V',2,'ui16'}, {'BC3V',2,'ui16'}
+    };
+    enum { N = sizeof(expected)/sizeof(expected[0]) };
+    static io_connect_t port;
+    static BOOL allowed[N];
+    static uint64_t retry;
+    if (!values || count != N) return;
+    for (int i=0;i<N;i++) values[i]=NAN;
+    uint64_t now=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    if (!port) {
+        if (now<retry || geteuid()==0) return;
+        retry=now+15000000000ULL;
+        io_service_t service=IOServiceGetMatchingService(0,IOServiceMatching("AppleSMC"));
+        if (!service) return;
+        kern_return_t result=IOServiceOpen(service,mach_task_self(),0,&port);
+        IOObjectRelease(service);
+        if (result) { port=0; return; }
+        for (int i=0;i<N;i++) {
+            Message out;
+            Key k=expected[i];
+            allowed[i]=request(port,(Message){.key=k.key,.op=9},&out)
+                && out.size==k.size && out.type==k.type;
+        }
+    }
+    BOOL failed=NO;
+    for (int i=0;i<N;i++) {
+        if (!allowed[i]) continue;
+        values[i]=readScalar(port,expected[i]);
+        if (!isfinite(values[i])) failed=YES;
+    }
+    if (failed || (!allowed[2] && !allowed[3])) {
+        IOServiceClose(port);
+        port=0;
+        retry=now+5000000000ULL;
+    }
+}
+
 static void readKeys(Output o, io_connect_t port, NSArray *keys) {
     for (NSValue *entry in keys) {
         Key k;
         [entry getValue:&k size:sizeof(k)];
-        Message out;
-        double v=NAN;
-        if (k.size && request(port,(Message){.key=k.key,.size=k.size,.op=5},&out)) {
-            if (k.type=='flt ') {
-                float f;
-                memcpy(&f,out.data,sizeof(f));
-                v=f;
-            } else {
-                // Apple Silicon scalar payloads are little endian. #KEY alone uses BE.
-                uint64_t raw=0;
-                memcpy(&raw,out.data,k.size);
-                if (k.type=='ioft') { v=(int64_t)raw/65536.0; }
-                else if (k.type=='si16') v=(int16_t)raw;
-                else if (k.type=='si32') v=(int32_t)raw;
-                else v=raw;
-            }
-        }
+        double v=readScalar(port,k);
         emit(o,@"SMC",fourCC(k.key),fourCC(k.type) ?: @"unknown",v);
     }
 }
