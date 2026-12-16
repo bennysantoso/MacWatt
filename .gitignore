@@ -1,0 +1,8 @@
+/macwatt
+/target/
+*.o
+*.dSYM/
+.DS_Store
+*.log
+*.csv
+.env
