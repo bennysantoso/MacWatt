@@ -9,3 +9,6 @@
 
 # Local diagnostics and temporary builds
 /work/
+
+# Local macOS application bundle
+/build/

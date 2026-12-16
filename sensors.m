@@ -132,3 +132,21 @@ double cpu_seconds(void){
  if(getrusage(RUSAGE_SELF,&r)) return -1;
  return r.ru_utime.tv_sec+r.ru_stime.tv_sec+(r.ru_utime.tv_usec+r.ru_stime.tv_usec)*1e-6;
 }
+
+// The selected adapter profile is a ceiling, not a live power reading.
+double adapter_limit(void) {
+    @autoreleasepool {
+        if (!service || num(prop(@"ExternalConnected")) != 1) return NAN;
+        NSDictionary *adapter = prop(@"AdapterDetails");
+        if (![adapter isKindOfClass:NSDictionary.class]) return NAN;
+        int64_t index = num(adapter[@"UsbHvcHvcIndex"]);
+        NSArray *menu = adapter[@"UsbHvcMenu"];
+        if (index < 0 || index >= 255 || ![menu isKindOfClass:NSArray.class]) return NAN;
+        for (NSDictionary *entry in menu) {
+            if (![entry isKindOfClass:NSDictionary.class] || num(entry[@"Index"]) != index) continue;
+            int64_t mv = num(entry[@"MaxVoltage"]), ma = num(entry[@"MaxCurrent"]);
+            if (mv > 0 && mv <= 50000 && ma > 0 && ma <= 5000) return mv * ma / 1e6;
+        }
+        return NAN;
+    }
+}

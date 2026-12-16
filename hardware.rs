@@ -195,3 +195,35 @@ fn hardware_checks_use_only_same_round() {
     state.finish_round();
     assert_eq!(state.checks.values().next(),Some(&(1,0.0)));
 }
+
+#[cfg(macwatt_app)]
+pub(super) fn detail() -> super::Detail {
+    let mut state = Session::default();
+    unsafe { hardware_scan(2, 500, record, (&mut state as *mut Session).cast()); }
+    let get = |group: &str, suffix: &str, unit: &str| {
+        state.groups.get(group).and_then(|rows| {
+            rows.iter().find(|((key, u), _)| key.ends_with(suffix) && u == unit)
+                .and_then(|(_, s)| {
+                    if unit == "W" {
+                        (s.valid == 2 && s.nonzero > 0).then(|| s.total / s.valid as f64)
+                    } else { s.last }
+                })
+        }).unwrap_or(f64::NAN)
+    };
+    let count = |group: &str| state.groups.get(group).map(|rows|
+        rows.values().filter(|s| s.valid > 0).count() as f64).unwrap_or(0.);
+    let [a,b,c,pack] = ["BC1V","BC2V","BC3V","B0AV"].map(|k| get("SMC",k,"mV"));
+    let spread = if (a+b+c-pack).abs() <= 25. {
+        a.max(b).max(c) - a.min(b).min(c)
+    } else { f64::NAN };
+    super::Detail {
+        tp: get("Temperature estimates","Tp group","°C?"),
+        te: get("Temperature estimates","Te group","°C?"),
+        tg: get("Temperature estimates","Tg group","°C?"),
+        gpu: get("Energy Model"," GPU Energy","W"),
+        cpu: get("Energy Model"," CPU Energy","W"),
+        spread, smc: count("SMC"),
+        hid: count("HID-T")+count("HID-V")+count("HID-I"),
+        energy: count("Energy Model"),
+    }
+}
