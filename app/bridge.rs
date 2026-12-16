@@ -6,6 +6,7 @@ extern "C" {
     fn close_sensor();
     fn cpu_seconds() -> f64;
     fn smc_live(values: *mut f64, count: usize);
+    fn external_state() -> i32;
     fn adapter_limit() -> f64;
 }
 
@@ -15,6 +16,21 @@ pub struct Power {
     pack_voltage: f64, pack_current: f64, updated: f64, external: f64,
     charging: f64, percent: f64, cycles: f64, temperature: f64, limit: f64,
     smc: f64, bank1: f64, bank2: f64, bank3: f64,
+}
+
+// Reuse slow metadata only while the power source and live readings are valid.
+#[no_mangle]
+pub unsafe extern "C" fn mw_live_update(frame: *mut Power) -> i32 {
+    let Some(p) = frame.as_mut() else { return 0 };
+    if p.smc != 1. || external_state() as f64 != p.external { return 0; }
+    let mut live = [f64::NAN; 11];
+    smc_live(live.as_mut_ptr(), live.len());
+    p.smc = 0.;
+    p.bank1 = f64::NAN;
+    p.bank2 = f64::NAN;
+    p.bank3 = f64::NAN;
+    p.apply(live);
+    p.smc as i32
 }
 
 #[no_mangle]

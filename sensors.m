@@ -150,3 +150,14 @@ double adapter_limit(void) {
         return NAN;
     }
 }
+
+// Lightweight source check for the menu bar between full snapshots.
+int external_state(void) {
+ @autoreleasepool {
+  io_service_t battery=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("AppleSmartBattery"));
+  if (!battery) return -1;
+  int64_t state=num(field(battery, @"ExternalConnected"));
+  IOObjectRelease(battery);
+  return state==0 || state==1 ? (int)state : -1;
+ }
+}

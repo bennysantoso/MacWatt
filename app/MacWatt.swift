@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 private func number(_ x: Double, _ unit: String, _ digits: Int = 1) -> String {
     guard x.isFinite else { return "—" }
@@ -56,13 +57,13 @@ final class Monitor: ObservableObject {
     @Published var advanced = false
     private let worker = DispatchQueue(label: "MacWatt.sensor", qos: .utility)
     private let diagnostic = DispatchQueue(label: "MacWatt.diagnostics", qos: .utility)
-    @Published fileprivate var history: [Point] = []
+    fileprivate var history: [Point] = []
     private var reading = false
     private let timer = DispatchSource.makeTimerSource(queue: .main)
 
     init() {
         timer.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(20))
-        timer.setEventHandler { [weak self] in self?.refresh() }
+        timer.setEventHandler { [weak self] in self?.refresh(force: false) }
         timer.resume()
     }
 
@@ -80,13 +81,18 @@ final class Monitor: ObservableObject {
         power = result
     }
 
-    func refresh() {
+    private var lastSnapshot = Date.distantPast
+
+    func refresh(force: Bool = true) {
         guard !reading else { return }
         reading = true
+        let cached = !force && (0..<10).contains(Date().timeIntervalSince(lastSnapshot)) ? power : nil
         worker.async {
-            var raw = Power()
-            let result: Power? = mw_power(&raw) == 1 ? raw : nil
+            var raw = cached ?? Power()
+            let reused = cached != nil && mw_live_update(&raw) == 1
+            let result: Power? = reused || mw_power(&raw) == 1 ? raw : nil
             DispatchQueue.main.async {
+                if !reused { self.lastSnapshot = Date() }
                 self.accept(result)
                 self.reading = false
             }
@@ -111,6 +117,7 @@ final class Monitor: ObservableObject {
 
 struct Panel: View {
     @ObservedObject var model: Monitor
+    let resize: (CGFloat) -> Void
     private let mint = Color(red: 0.39, green: 0.92, blue: 0.76)
     private let sky = Color(red: 0.53, green: 0.77, blue: 1)
     private func line(_ label: String, _ value: String) -> some View {
@@ -192,28 +199,33 @@ struct Panel: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Image(systemName:"bolt.fill").foregroundStyle(mint)
-                Text("MacWatt").font(.title3.bold())
-                Text(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button { model.refresh() } label: { Image(systemName:"arrow.clockwise") }
-                    .buttonStyle(.plain).help("Refresh readings")
-            }
-            if let p = model.power { summary(p) }
-            else { Text("Waiting for battery data").padding() }
-            if model.advanced { diagnostics }
-            HStack {
-                Button(model.advanced ? "Compact" : "Sensor details") {
-                    model.advanced.toggle()
-                    if model.advanced { model.scan() }
+        ScrollView(.vertical) {
+            VStack(spacing: 12) {
+                HStack {
+                    Image(systemName:"bolt.fill").foregroundStyle(mint)
+                    Text("MacWatt").font(.title3.bold())
+                    Text(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { model.refresh() } label: { Image(systemName:"arrow.clockwise") }
+                        .buttonStyle(.plain).help("Refresh readings")
                 }
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                if let p = model.power { summary(p) }
+                else { Text("Waiting for battery data").padding() }
+                if model.advanced { diagnostics }
+                HStack {
+                    Button(model.advanced ? "Compact" : "Sensor details") {
+                        model.advanced.toggle()
+                        if model.advanced { model.scan() }
+                    }
+                    Spacer()
+                    Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                }
             }
+            .padding(16).frame(width: 360)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resize($0) }
         }
-        .padding(16).frame(width: 360)
+        .scrollBounceBehavior(.basedOnSize)
         .background(LinearGradient(colors: [Color(red:0.10,green:0.19,blue:0.22),
             Color(red:0.07,green:0.09,blue:0.14)], startPoint:.topLeading, endPoint:.bottomTrailing))
         .environment(\.colorScheme,.dark)
@@ -221,10 +233,81 @@ struct Panel: View {
     }
 }
 
+// Keep SwiftUI out of the per-second menu bar update path.
+@MainActor
+final class StatusController: NSObject, NSPopoverDelegate {
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let panel = NSPopover()
+    private let monitor = Monitor()
+    private var observation: AnyCancellable?
+    private var plugged: Bool?
+
+    override init() {
+        super.init()
+        panel.behavior = .transient
+        panel.delegate = self
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        item.button?.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        item.button?.imagePosition = .imageLeading
+        observation = monitor.$power.sink { [weak self] p in
+            guard let self, let button = self.item.button else { return }
+            let ac = p?.plugged == true
+            if self.plugged != ac {
+                self.plugged = ac
+                button.image = NSImage(systemSymbolName: ac ? "bolt.fill" : "battery.75percent", accessibilityDescription: nil)
+                button.toolTip = ac ? "MacWatt · DC input" : "MacWatt · System load"
+            }
+            let title = number(p?.watts ?? .nan, " W")
+            if button.title != title { button.title = title }
+        }
+    }
+
+    @objc private func toggle() {
+        guard let button = item.button else { return }
+        if panel.isShown { panel.performClose(nil); return }
+        let host = NSHostingController(rootView:
+            Panel(model: monitor) { [weak self] height in
+                self?.resize(height)
+            }.environment(\.locale, Locale(identifier: "en_US")))
+        host.sizingOptions = []
+        panel.contentViewController = host
+        resize(monitor.advanced ? 680 : 420)
+        panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    private func resize(_ height: CGFloat) {
+        guard let screen = item.button?.window?.screen, height > 0 else { return }
+        let size = NSSize(width: 360, height: min(ceil(height), screen.visibleFrame.height - 44))
+        if panel.contentSize != size { panel.contentSize = size }
+    }
+
+    func checkLayout() {
+        toggle()
+        for (index, delay) in [1.0, 4.0, 5.0].enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard let window = self.panel.contentViewController?.view.window,
+                      let screen = window.screen else { exit(2) }
+                let view = self.panel.contentViewController!.view
+                let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
+                print("Panel", index, rect, "visible", screen.visibleFrame)
+                guard screen.visibleFrame.contains(rect) else { exit(1) }
+                if index == 2 { exit(0) }
+                self.monitor.advanced.toggle()
+                if self.monitor.advanced { self.monitor.scan() }
+            }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        panel.contentViewController = nil
+    }
+}
+
 @main
-struct MacWattApp: App {
-    @StateObject private var monitor = Monitor()
-    init() {
+@MainActor
+struct MacWattApp {
+    static func main() {
         if CommandLine.arguments.contains("--check-live") {
             let start = DispatchTime.now()
             var n = 0, changes = 0, previous = Double.nan
@@ -257,16 +340,12 @@ struct MacWattApp: App {
             print("Battery \(ok), SMC \(d.smc), HID \(d.hid), Energy \(d.energy), GPU valid \(d.gpu.isFinite)")
             exit(ok ? 0 : 1)
         }
-    }
-    var body: some Scene {
-        MenuBarExtra {
-            Panel(model: monitor).environment(\.locale, Locale(identifier: "en_US"))
-        } label: {
-            let p = monitor.power
-            HStack(spacing: 3) {
-                Image(systemName: p?.plugged == true ? "bolt.fill" : "battery.75percent")
-                Text(number(p?.watts ?? .nan," W")).monospacedDigit()
-            }.help(p?.plugged == true ? "MacWatt · DC input" : "MacWatt · System load")
-        }.menuBarExtraStyle(.window)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let status = StatusController()
+        if CommandLine.arguments.contains("--check-layout") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { status.checkLayout() }
+        }
+        withExtendedLifetime(status) { app.run() }
     }
 }

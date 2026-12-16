@@ -11,3 +11,5 @@ typedef struct {
 } Detail;
 int mw_power(Power *out);
 void mw_detail(Detail *out);
+// Requires a previous valid live frame. Returns zero to request a full snapshot.
+int mw_live_update(Power *frame);

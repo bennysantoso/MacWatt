@@ -2,10 +2,12 @@
 
 Read-only power diagnostics for Apple Silicon MacBooks. MacWatt provides a macOS menu bar app and a command-line tool. The core is written in Rust with an Objective-C bridge to macOS interfaces and a SwiftUI front end.
 
-## Features in v0.2.0
+## Features in v0.2.1
 
 - Show DC input power when connected to an adapter and system load on battery.
 - Poll AppleSMC once per second and chart the last 60 seconds of readings in memory.
+- Reuse battery metadata for up to 10 seconds while live readings remain valid and the power source stays the same.
+- Fit the panel to the available screen height and scroll when needed. Closing the panel releases its SwiftUI view while menu bar monitoring continues.
 - Display battery power, charge status, temperature and cycle count when available.
 - Inspect adapter limits, battery bank voltage spread and experimental sensor data.
 - Measure observed telemetry update intervals with the CLI.
