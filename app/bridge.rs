@@ -7,6 +7,7 @@ extern "C" {
     fn cpu_seconds() -> f64;
     fn smc_live(values: *mut f64, count: usize);
     fn external_state() -> i32;
+    fn IOPSGetTimeRemainingEstimate() -> f64;
     fn adapter_limit() -> f64;
 }
 
@@ -15,7 +16,8 @@ pub struct Power {
     voltage: f64, current: f64, input: f64, battery: f64, load: f64,
     pack_voltage: f64, pack_current: f64, updated: f64, external: f64,
     charging: f64, percent: f64, cycles: f64, temperature: f64, limit: f64,
-    smc: f64, bank1: f64, bank2: f64, bank3: f64,
+    smc: f64, bank1: f64, bank2: f64, bank3: f64, remaining_seconds: f64,
+    design_mah: f64, raw_max_mah: f64,
 }
 
 // Reuse slow metadata only while the power source and live readings are valid.
@@ -47,6 +49,12 @@ pub unsafe extern "C" fn mw_power(out: *mut Power) -> i32 {
         battery: v(3)/1000., load: v(4)/1000., pack_voltage: v(8)/1000.,
         pack_current: v(9)/1000., updated: v(10), external: v(11),
         charging: v(12), percent: v(13), cycles: v(14), temperature: v(15)/100., limit,
+        design_mah: if x[16] > 0 { v(16) } else { f64::NAN },
+        raw_max_mah: if x[17] > 0 { v(17) } else { f64::NAN },
+        remaining_seconds: if x[11] == 0 {
+            let seconds = IOPSGetTimeRemainingEstimate();
+            if seconds.is_finite() && seconds >= 0. { seconds } else { f64::NAN }
+        } else { f64::NAN },
         smc: 0., bank1: f64::NAN, bank2: f64::NAN, bank3: f64::NAN,
     };
     let mut live = [f64::NAN; 11];

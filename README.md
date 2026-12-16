@@ -2,23 +2,32 @@
 
 Read-only power diagnostics for Apple Silicon MacBooks. MacWatt provides a macOS menu bar app and a command-line tool. The core is written in Rust with an Objective-C bridge to macOS interfaces and a SwiftUI front end.
 
-## Features in v0.3.1
+## Features in 0.4.0-dev
 
 - Show DC input power when connected to an adapter and system load on battery.
 - Poll AppleSMC every five seconds in the background by default and every second while the panel or dashboard is open. Keep a 60-second chart in memory.
 - Reuse battery metadata for up to 10 seconds while live readings remain valid and the power source stays the same.
 - Fit the panel to the available screen height and scroll when needed. Closing the panel releases its SwiftUI view while menu bar monitoring continues.
-- Display battery power, charge status, temperature and cycle count when available.
-- Inspect adapter limits, battery bank voltage spread and experimental sensor data.
+- Display battery power, charge status, temperature, cycle count and the macOS runtime estimate when available.
+- Explore 11 AppleSMC channels and one calculated bank spread without increasing the sampling rate.
+- Run a passive 30-second charger voltage test using the live stream.
+- Inspect adapter limits, battery capacity and experimental sensor data.
 - Measure observed telemetry update intervals with the CLI.
 
 Available readings depend on the Mac, power state and macOS version. The initial CLI implementation was tested on an M5 MacBook Air.
 
-## Development builds
+## Power and privacy
 
-Until the first stable release, build MacWatt locally from source. Public ZIP downloads and SHA-256 checksums are reserved for stable releases. Current builds use ad-hoc signing and have only been tested on one M5 MacBook Air.
+- Leave **Eco** enabled for background monitoring. Close the panel and dashboard to return to the five-second interval.
+- Use **Sensors → Full scan** only when you need a hardware inventory. It runs a separate, short-lived process.
+- Monitoring keeps readings in memory and requires no network connection. Quitting clears the session and chart history.
+- MacWatt never writes SMC values or changes charging limits. Launch at Login is optional.
 
-## Requirements
+## Development status
+
+Build from source while the [roadmap](docs/Roadmap.md) is in progress. There is no stable 1.0.0 release yet. Public ZIP downloads and checksums are reserved for stable builds. Development builds are ad-hoc signed and have been tested on one M5 MacBook Air.
+
+## Requirements for a source build
 
 - Apple Silicon Mac with macOS 14 or later for the menu bar app
 - Xcode Command Line Tools, including clang and Swift
@@ -43,11 +52,23 @@ The source label shows **AppleSMC** when live power readings pass validation. If
 
 ### Dashboard
 
+Click the menu bar wattage and choose **Dashboard** to open the full window.
+
+- **Test** starts a passive 30-second voltage check. Connect an adapter and keep the dashboard visible. It stops on missing data, a sample gap above 2.5 seconds, a voltage step over 1 V relative to the first reading, or loss of visibility. No additional load is generated.
 - **Settings** offers optional Launch at Login. Place the app in Applications first. In Eco mode a fully obscured dashboard returns to background polling when the panel is closed. Automatic sampling pauses during display sleep and resumes with a new snapshot on wake.
 - **Energy** integrates successive live readings over elapsed time. The app skips missing readings, long gaps and power-source transitions. Input, system and battery energy overlap. Do not add them together.
-- **Charger & battery** shows sampled voltage statistics, the largest observed voltage decrease across a current rise of at least 0.1 A and the battery bank spread. A voltage change above 1 V starts a new voltage series. These observations cannot isolate cable resistance or establish charger quality.
-- **Sensor explorer** runs the bundled read-only Probe on demand. Use **USB-PD snapshot** for a registry snapshot or **Full scan** for three rounds of advanced diagnostics. The snapshot is static. Check the selected profile against the winning option because controllers may retain older contracts.
+- **Battery** charts signed power over the last minute. Positive values indicate charging and negative values indicate discharge. It shows the raw maximum and design capacity, their ratio, the macOS time estimate when available, and current and peak bank spread. Raw capacity can exceed design capacity. It is distinct from battery health.
+- **Charger** shows sampled voltage statistics, the largest observed voltage decrease across a current rise of at least 0.1 A and the battery bank spread. A voltage change above 1 V, a gap in valid samples or reconnecting the adapter starts a new voltage series. These observations cannot isolate cable resistance or establish charger quality.
+- **Sensors** charts a selected AppleSMC channel or calculated bank spread using the existing 60-second buffer. The mean time between changes requires at least two changes in a continuous sequence. Missing values break the line. Adapter channels are unavailable on battery. The bundled read-only Probe runs on demand. Use **USB-PD snapshot** for a registry snapshot or **Full scan** for three rounds of advanced diagnostics. The snapshot is static. Check the selected profile against the winning option because controllers may retain older contracts.
 - **Reset session** clears accumulated statistics. The rolling chart remains available. Turn off **Eco** for one-second background polling until the app quits. Short events may be missed at either rate.
+
+### Local package checks
+
+Run `sh tools/package.sh` on Apple Silicon to test the engine, build the app, validate archive contents, verify the extracted signature and run the session checks. Development packages are for local testing only.
+
+### Measure app overhead
+
+Run `./build/MacWatt.app/Contents/MacOS/MacWatt --benchmark-ui` from the project root. A temporary process opens and closes its own windows. Keep the display awake and the windows visible. Each of four phases has two seconds of settling time and 25 seconds of measurement. Discard phases marked invalid. Results include CPU as a percentage of one core, resident size, physical footprint and process wakeup counter deltas. RSS and footprint use different accounting. Neither measures battery drain.
 
 ### Verify live monitoring
 

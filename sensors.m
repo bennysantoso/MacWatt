@@ -163,3 +163,16 @@ int external_state(void) {
   return state==0 || state==1 ? (int)state : -1;
  }
 }
+
+// Aggregate process counters for the opt-in benchmark only.
+#include <libproc.h>
+int mw_usage(double *out) {
+    struct rusage_info_v0 info = {0};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V0, (rusage_info_t *)&info)) return 0;
+    out[0] = cpu_seconds();
+    out[1] = info.ri_resident_size / 1048576.0;
+    out[2] = info.ri_phys_footprint / 1048576.0;
+    out[3] = info.ri_pkg_idle_wkups;
+    out[4] = info.ri_interrupt_wkups;
+    return 1;
+}

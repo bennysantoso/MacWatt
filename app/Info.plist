@@ -6,8 +6,9 @@
 <key>CFBundleIdentifier</key><string>io.github.bennysantoso.MacWatt</string>
 <key>CFBundleExecutable</key><string>MacWatt</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.1</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>MacWattChannel</key><string>dev</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
