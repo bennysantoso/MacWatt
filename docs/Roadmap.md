@@ -7,7 +7,6 @@ This list tracks open items only. The [README](../README.md) describes features 
 ### 0.2.2 · Performance
 
 - [ ] Repeat matched on/off trials over longer quiet sessions. The short trial could not resolve the app's contribution above system variation.
-- [ ] Investigate the remaining RSS above 40 MiB after dashboard use. Track process footprint separately from RSS.
 
 ### 0.3.0 · Charger
 

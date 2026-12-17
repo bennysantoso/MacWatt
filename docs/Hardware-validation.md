@@ -44,6 +44,10 @@ GPU Energy (nJ) changed in every final interval. The other 166 energy channels i
 
 Only temperature and power-sensor usage pairs are matched. The als-temp service produced no accepted temperature across the runs. Six gas-gauge services have identical product labels. Session ordinals prevent them from overwriting each other. Current and voltage event values include unexpectedly large values and zeros. Neither amperes nor volts are established for those rails. No inferred rail power is exposed. See [Stats HID](https://github.com/exelban/stats/blob/HEAD/Modules/Sensors/reader.m) and [iSMC event code](https://github.com/dkorunic/iSMC/blob/HEAD/hid/get.go).
 
+### Memory after dashboard use
+
+The memory target is a physical footprint below 40 MiB once the app has settled after the last window closes. It replaces the earlier 40 MiB RSS target. Two runs of three open and close cycles settled at 37.2 and 37.4 MiB footprint with 82.8 MiB RSS. Footprint two seconds after a close ranged from 39.4 to 41.4 MiB. A vmmap snapshot during the settled minute attributed 37.4 MiB to dirty pages, including 11.6 MiB of live heap. The other 45 MiB or so of RSS is therefore clean memory, mostly file-backed framework pages, and exceeds 40 MiB on its own. Three cycles cannot rule out slow growth over days.
+
 ### Reproduction and design boundary
 
 Run sh build.sh --test with rustc on PATH or via RUSTC. Run ./macwatt --discover 20 1000 as a normal user. This prints the current inventory and aggregate checks without saving samples. Different workloads, power sources and OS versions will change counts. The load trial was a separate experiment and is not triggered by the CLI. No external calibration, high-frequency ripple, sustained throttling, or isolated rail attribution was demonstrated.
