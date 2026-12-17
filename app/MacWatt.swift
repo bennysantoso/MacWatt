@@ -580,6 +580,13 @@ struct MacWattApp {
             crossing.add(p,maxGap:2.5,time:1,date:start.addingTimeInterval(1))
             guard abs(crossing.charged*3600-0.75)<0.001,
                   abs(crossing.discharged*3600-0.75)<0.001 else { exit(1) }
+            // Energy must skip a lost reading at 2 s and a 300 s sleep, when uptime pauses but the clock jumps.
+            var faults = SessionStats(), steady = Power()
+            steady.smc = 1; steady.external = 1; steady.load = 10; steady.voltage = 20
+            for (t,asleep) in [(0.0,0.0),(1,0),(2,0),(3,0),(4,0),(5,300),(6,300)] {
+                faults.add(t == 2 ? nil : steady,maxGap:2.5,time:t,date:start.addingTimeInterval(t+asleep))
+            }
+            guard faults.seconds == 3, abs(faults.systemWh*3600-30)<0.0001, faults.disconnects == 0 else { exit(10) }
             var trial = VoltageTest()
             trial.start()
             for i in 0...30 { trial.add(p, at: Double(i)) }
