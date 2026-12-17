@@ -599,6 +599,13 @@ struct MacWattApp {
                 faults.add(t == 2 ? nil : steady,maxGap:2.5,time:t,date:start.addingTimeInterval(t+asleep))
             }
             guard faults.seconds == 3, abs(faults.systemWh*3600-30)<0.0001, faults.disconnects == 0 else { exit(10) }
+            // Just after unplugging, SMC can still report input, so that reading is not live.
+            var unplug = SessionStats(), source = steady
+            for (t,external,smc) in [(0.0,1.0,1.0),(1,0,0),(2,0,1)] {
+                source.external = external; source.smc = smc
+                unplug.add(source,maxGap:2.5,time:t,date:start.addingTimeInterval(t))
+            }
+            guard unplug.disconnects == 1, unplug.seconds == 0 else { exit(12) }
             var trial = VoltageTest()
             trial.start()
             for i in 0...30 { trial.add(p, at: Double(i)) }
@@ -720,9 +727,20 @@ struct SessionStats {
     var samples = 0, mean = 0.0, sumSquares = 0.0
     var low = Double.infinity, high = -Double.infinity, drop = Double.nan
     var deviation: Double { samples > 1 ? sqrt(max(0,sumSquares / Double(samples))) : .nan }
-    mutating func breakContinuity() { last = nil; chargingTrend = ChargingTrend() }
+    private var wasPlugged: Bool?
+    mutating func breakContinuity() { last = nil; wasPlugged = nil; chargingTrend = ChargingTrend() }
+    private mutating func trackSource(_ p: Power) {
+        guard p.external == 0 || p.external == 1 else { return }
+        if wasPlugged == true && !p.plugged { disconnects += 1 }
+        wasPlugged = p.plugged
+    }
     mutating func add(_ reading: Power?, maxGap: Double, time: Double = ProcessInfo.processInfo.systemUptime, date: Date = Date()) {
-        guard let p = reading, p.live else { breakContinuity(); return }
+        guard let p = reading, p.live else {
+            // The power source stays known when only the SMC values are rejected.
+            if let reading { trackSource(reading) }
+            last = nil; chargingTrend = ChargingTrend()
+            return
+        }
         defer { last = (p,time,date) }
         peak = max(peak,p.load)
         if p.bank1.isFinite {
@@ -732,6 +750,7 @@ struct SessionStats {
             let dt = time - t
             if dt <= 0 || dt > maxGap || abs(date.timeIntervalSince(d)-dt) >= 0.5 { breakContinuity() }
         }
+        trackSource(p)
         if p.plugged {
             let changed = last.map { p.changedProfile(from:$0.0) } ?? false
             if changed { profileChanges += 1 }
@@ -748,10 +767,7 @@ struct SessionStats {
         guard let (a,t,_) = last else { return }
         let dt = time - t
         chargingTrend.add(a,p,dt)
-        if a.plugged != p.plugged {
-            if a.plugged { disconnects += 1 }
-            return
-        }
+        guard a.plugged == p.plugged else { return }
         profile.add(a,p,dt)
         seconds += dt
         let k = dt / 7200
