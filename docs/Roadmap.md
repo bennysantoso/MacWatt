@@ -2,15 +2,24 @@
 
 This list tracks open items only. The [README](../README.md) describes features available in the current development build. Remove each item after validation. Keep evidence and unresolved hardware limits in the research notes.
 
-## Battery and energy
+## Current priorities, in order
 
-- [ ] Compare pack power, bank spread and temperature during charging and discharging at multiple charge levels. Verify the taper pattern before assigning charging reasons.
+### 0.2.2 · Performance
+
+- [ ] Repeat matched on/off trials over longer quiet sessions. The short trial could not resolve the app's contribution above system variation.
+- [ ] Investigate the remaining RSS above 40 MiB after dashboard use. Track process footprint separately from RSS.
+
+### 0.3.0 · Charger
+
+- [ ] Repeat the voltage test with different adapters and controlled reconnects. Verify the profile-change counter against an actual contract transition, including a change at the same voltage.
+
+### 0.4.0 · Battery
+
+- [ ] Validate the curves over multiple state-of-charge bands and different adapters. Verify sustained taper separately from changes in load or temperature before assigning charging reasons.
+
+## Deferred work from 0.5.0 onwards
+
 - [ ] Cross-check accumulated Wh against a compatible energy counter. Test source changes, missing readings, sleep and wake on hardware.
-- [ ] Measure battery impact over matched sessions with MacWatt on and off. Repeat idle memory tests after using the dashboard and investigate RSS above 40 MiB.
-
-## Charger and hardware
-
-- [ ] Repeat the voltage test with different adapters and controlled reconnects. Check for stale USB-PD contracts and distinguish a profile change from an interruption.
 - [ ] Validate selected sensor readings across devices. Investigate CPU energy and internal rail identifiers. Document unsupported channels when evidence is insufficient.
 - [ ] Verify temperature grouping and throttling indicators under repeatable workloads. Keep electrical ripple and uncalibrated rail wattage out of the reported measurements.
 

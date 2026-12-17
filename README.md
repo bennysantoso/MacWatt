@@ -25,6 +25,8 @@ Available readings depend on the Mac, power state and macOS version. The initial
 
 ## Development status
 
+Recent validation on one M5 MacBook Air covered 30 W and 60 W adapters, a 30-second voltage test and two-minute battery profiles near 99% charge. Other charge levels and live USB-PD renegotiation still need validation. Eco samples every five seconds with the windows closed.
+
 Build from source while the [roadmap](docs/Roadmap.md) is in progress. There is no stable 1.0.0 release yet. Public ZIP downloads and checksums are reserved for stable builds. Development builds are ad-hoc signed and have been tested on one M5 MacBook Air.
 
 ## Requirements for a source build
@@ -58,17 +60,44 @@ Click the menu bar wattage and choose **Dashboard** to open the full window.
 - **Settings** offers optional Launch at Login. Place the app in Applications first. In Eco mode a fully obscured dashboard returns to background polling when the panel is closed. Automatic sampling pauses during display sleep and resumes with a new snapshot on wake.
 - **Energy** integrates successive live readings over elapsed time. The app skips missing readings, long gaps and power-source transitions. Input, system and battery energy overlap. Do not add them together.
 - **Battery** charts signed power over the last minute. Positive values indicate charging and negative values indicate discharge. It shows the raw maximum and design capacity, their ratio, the macOS time estimate when available, and current and peak bank spread. Raw capacity can exceed design capacity. It is distinct from battery health.
-- **Charger** shows sampled voltage statistics, the largest observed voltage decrease across a current rise of at least 0.1 A and the battery bank spread. A voltage change above 1 V, a gap in valid samples or reconnecting the adapter starts a new voltage series. These observations cannot isolate cable resistance or establish charger quality.
-- **Sensors** charts a selected AppleSMC channel or calculated bank spread using the existing 60-second buffer. The mean time between changes requires at least two changes in a continuous sequence. Missing values break the line. Adapter channels are unavailable on battery. The bundled read-only Probe runs on demand. Use **USB-PD snapshot** for a registry snapshot or **Full scan** for three rounds of advanced diagnostics. The snapshot is static. Check the selected profile against the winning option because controllers may retain older contracts.
+- **Charger** shows the selected voltage and current ceiling, sampled voltage statistics and the largest observed voltage decrease across a current rise of at least 0.1 A. The UI withholds utilization when the live voltage differs from the menu voltage by more than the greater of 0.5 V and 5%. This is a consistency heuristic. A profile change counts only when both readings match their selected profiles. Snapshots can miss brief changes and do not capture the USB-PD protocol exchange. A voltage change above 1 V, a gap in valid samples or reconnecting the adapter starts a new voltage series. These observations cannot isolate cable resistance or establish charger quality.
+- **Sensors** charts a selected AppleSMC channel or calculated bank spread using the existing 60-second buffer. The mean time between changes requires at least two changes in a continuous sequence. Missing values break the line. Adapter channels are unavailable on battery. The bundled read-only Probe runs on demand. Use **USB-PD snapshot** for a registry snapshot or **Full scan** for three rounds of advanced diagnostics. The snapshot is static. Compare the selected profile with the winning option. Fixed-profile controller rows show whether their voltage and operating current match the macOS selection. A mismatch can reflect a cached contract, a different port or a lower requested current. A match does not uniquely identify a physical port.
 - **Reset session** clears accumulated statistics. The rolling chart remains available. Turn off **Eco** for one-second background polling until the app quits. Short events may be missed at either rate.
+
+### Battery profiles
+
+Open **Dashboard → Battery**. Choose **Charge curve** or **Discharge curve**. Each row summarizes a 5-percentage-point band. The last band contains only 100%. Charging requires positive pack current and power above 0.1 W on an adapter. Discharge requires negative current and power below −0.1 W on battery. Pack power used to supplement an adapter is excluded from these two curves.
+
+- Power and current are time-weighted averages. Temperature and bank spread are peaks. Time is valid coverage.
+- The 42 fixed slots use the existing samples. Intervals spanning a band boundary, power-source change, stale charge level, fallback or gap do not contribute. Session reset clears the curves.
+- The charging trend compares the two most recent complete minutes of uninterrupted charging. Gaps, sleep, stopping charge or a large contract change restart the comparison. It does not infer a cause.
+- **Inspect raw charging flags** runs a manual snapshot while connected. A code can outlive a connection or conflict with present pack current. Avoid interpreting unknown codes as faults.
+- On battery the sampler skips adapter voltage and current, while retaining the input power check for transitions.
 
 ### Local package checks
 
 Run `sh tools/package.sh` on Apple Silicon to test the engine, build the app, validate archive contents, verify the extracted signature and run the session checks. Development packages are for local testing only.
 
+### Battery validation
+
+Run from the project root after building the app.
+
+```sh
+app=./build/MacWatt.app/Contents/MacOS/MacWatt
+"$app" --check-session
+"$app" --check-profile-stress
+"$app" --check-battery
+# With a charger connected
+"$app" --check-adapter
+```
+
+The stress check replays 259,201 synthetic samples. It tests the fixed-size aggregates, not real-time endurance. The battery check takes about two minutes and reports observed interval coverage. A missing trend indicates insufficient continuous charging. The adapter check uses the same passive 30-second test as the dashboard. Pass both flags together to run the voltage test during the two-minute battery check without extra polling.
+
 ### Measure app overhead
 
 Run `./build/MacWatt.app/Contents/MacOS/MacWatt --benchmark-ui` from the project root. A temporary process opens and closes its own windows. Keep the display awake and the windows visible. Each of four phases has two seconds of settling time and 25 seconds of measurement. Discard phases marked invalid. Results include CPU as a percentage of one core, resident size, physical footprint and process wakeup counter deltas. RSS and footprint use different accounting. Neither measures battery drain.
+
+For an additional check run `./build/MacWatt.app/Contents/MacOS/MacWatt --check-layout --repeat-layout --check-idle`. The test opens three battery views in turn, checks window bounds and controller release, then measures a minute of background activity. Keep the display awake and leave the test windows alone until they close. A successful run checks delivery and cleanup. It does not certify energy savings or enforce an RSS threshold.
 
 ### Verify live monitoring
 

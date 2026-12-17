@@ -96,7 +96,7 @@ static double readScalar(io_connect_t port, Key k) {
 
 // Owned exclusively by the menu bar sampler queue. Never enumerate the keyspace here.
 // The fixed order and encodings match app/bridge.rs.
-void smc_live(double *values, size_t count) {
+void smc_live(double *values, size_t count, int onBattery) {
     static const Key expected[] = {
         {'VD0R',4,'flt '}, {'ID0R',4,'flt '}, {'PDTR',4,'flt '}, {'PSTR',4,'flt '},
         {'B0AV',2,'ui16'}, {'B0AC',2,'si16'}, {'B0AP',4,'si32'}, {'TB0T',4,'flt '},
@@ -126,7 +126,8 @@ void smc_live(double *values, size_t count) {
     }
     BOOL failed=NO;
     for (int i=0;i<N;i++) {
-        if (!allowed[i]) continue;
+        // Keep PDTR as a transition check, but skip adapter V/I on battery.
+        if (!allowed[i] || (onBattery && i < 2)) continue;
         values[i]=readScalar(port,expected[i]);
         if (!isfinite(values[i])) failed=YES;
     }

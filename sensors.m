@@ -37,8 +37,10 @@ static id field(io_service_t s, NSString *key) {
 
 // Cold path. Never serialize the registry or print entire dictionaries.
 static void inspect_nodes(void) {
+    const BOOL onAC = num(prop(@"ExternalConnected")) == 1;
     for (NSString *kind in @[@"AppleSmartBatteryBank", @"AppleSmartBatteryCell",
                              @"AppleChargerData", @"IOPortFeaturePowerSource"]) {
+        if (!onAC && ([kind isEqual:@"AppleChargerData"] || [kind isEqual:@"IOPortFeaturePowerSource"])) continue;
         io_iterator_t iterator = 0;
         if (IOServiceGetMatchingServices(kIOMainPortDefault,
             IOServiceMatching(kind.UTF8String), &iterator) != KERN_SUCCESS) continue;
@@ -96,7 +98,15 @@ void discover(void){
  if(num(prop(@"ExternalConnected"))==1){
  NSDictionary *a=prop(@"AdapterDetails");
  for(NSString *k in @[@"Watts",@"AdapterVoltage",@"Current",@"UsbHvcHvcIndex"]) if(a[k]) printLine(@"%@ %lld",k,num(a[k]));
- for(NSDictionary *m in a[@"UsbHvcMenu"]) printLine(@"menu %lld %lld mV %lld mA",num(m[@"Index"]),num(m[@"MaxVoltage"]),num(m[@"MaxCurrent"]));
+ int64_t selected=num(a[@"UsbHvcHvcIndex"]), selectedMV=0, selectedMA=0;
+ NSArray *menu=a[@"UsbHvcMenu"];
+ if([menu isKindOfClass:NSArray.class]) for(NSDictionary *m in menu) {
+   if(![m isKindOfClass:NSDictionary.class]) continue;
+   int64_t index=num(m[@"Index"]), mv=num(m[@"MaxVoltage"]), ma=num(m[@"MaxCurrent"]);
+   if(index<0 || mv<=0 || ma<=0) continue;
+   if(index==selected){selectedMV=mv; selectedMA=ma;}
+   printf("menu %lld %lld mV %lld mA%s\n",index,mv,ma,index==selected?" [macOS selection]":"");
+ }
  for(NSDictionary *c in prop(@"PortControllerInfo")){
  int n=(int)num(c[@"PortControllerNPDOs"]);
  NSArray *words=c[@"PortControllerPortPDO"];
@@ -107,7 +117,13 @@ void discover(void){
  unsigned w=(unsigned)num(words[i]);
  if(w && !(w>>30)){
  printf("  fixed #%d %u mV %u mA",i+1,((w>>10)&1023)*50,(w&1023)*10);
- if(r && ((r>>28)&7)==i+1)printf(" RDO operating %u mA",((r>>10)&1023)*10);
+ if(r && ((r>>28)&15)==i+1){
+   unsigned op=((r>>10)&1023)*10;
+   const char *match=selectedMV==0 ? "no selection to compare" :
+       (selectedMV==((w>>10)&1023)*50 && selectedMA==op) ?
+       "matches macOS selection" : "different from selection; possibly cached";
+   printf(" RDO operating %u mA [%s]",op,match);
+ }
  puts("");
  }else printf("  unsupported PDO #%d\n",i+1);
  }
@@ -136,7 +152,8 @@ double cpu_seconds(void){
 }
 
 // The selected adapter profile is a ceiling, not a live power reading.
-double adapter_limit(void) {
+double adapter_limit(double *nominal) {
+    *nominal = NAN;
     @autoreleasepool {
         if (!service || num(prop(@"ExternalConnected")) != 1) return NAN;
         NSDictionary *adapter = prop(@"AdapterDetails");
@@ -147,7 +164,10 @@ double adapter_limit(void) {
         for (NSDictionary *entry in menu) {
             if (![entry isKindOfClass:NSDictionary.class] || num(entry[@"Index"]) != index) continue;
             int64_t mv = num(entry[@"MaxVoltage"]), ma = num(entry[@"MaxCurrent"]);
-            if (mv > 0 && mv <= 50000 && ma > 0 && ma <= 5000) return mv * ma / 1e6;
+            if (mv >= 4000 && mv <= 50000 && ma > 0 && ma <= 5000) {
+                *nominal = mv / 1000.0;
+                return mv * ma / 1e6;
+            }
         }
         return NAN;
     }

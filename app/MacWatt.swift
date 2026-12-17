@@ -24,6 +24,15 @@ extension Power {
         guard live, bank1.isFinite, bank2.isFinite, bank3.isFinite else { return .nan }
         return max(bank1,bank2,bank3)-min(bank1,bank2,bank3)
     }
+    // Consistency heuristic only. Never use this to judge charger compliance.
+    var matchedProfile: Bool {
+        plugged && live && limit.isFinite && limit > 0 && nominalVoltage >= 4 &&
+            abs(voltage - nominalVoltage) <= max(0.5, nominalVoltage * 0.05)
+    }
+    func changedProfile(from old: Power) -> Bool {
+        matchedProfile && old.matchedProfile &&
+            (abs(limit-old.limit) > 0.01 || abs(nominalVoltage-old.nominalVoltage) > 0.01)
+    }
     var plugged: Bool { external == 1 }
     var age: Double { Date().timeIntervalSince1970 - updated }
     var live: Bool { smc == 1 }
@@ -66,17 +75,17 @@ final class Monitor: ObservableObject {
     @Published var scanned: Date?
     @Published var busy = false
     @Published var advanced = false
-    private let worker = DispatchQueue(label: "MacWatt.sensor", qos: .utility)
-    private let diagnostic = DispatchQueue(label: "MacWatt.diagnostics", qos: .utility)
+    private let worker = DispatchQueue(label: "MacWatt.sensor", qos: .utility, autoreleaseFrequency: .workItem)
+    private let diagnostic = DispatchQueue(label: "MacWatt.diagnostics", qos: .utility, autoreleaseFrequency: .workItem)
     fileprivate var history: [LivePoint] = []
     var stats = SessionStats()
     @Published var test = VoltageTest()
     private var generation = 0
     private var gapLimit: Double { slow ? 6 : 2.5 }
     private var previousGapLimit = 0.0
-    @Published var eco = true { didSet { schedule() } }
-    var panelOpen = false { didSet { schedule() } }
-    var dashboardOpen = false { didSet { schedule() } }
+    @Published var eco = true { didSet { if oldValue != eco { schedule() } } }
+    var panelOpen = false { didSet { if oldValue != panelOpen { schedule() } } }
+    var dashboardOpen = false { didSet { if oldValue != dashboardOpen { schedule() } } }
     fileprivate var slow: Bool { eco && !panelOpen && !dashboardOpen }
     private var displayAsleep = false
     func screenSleep(_ asleep: Bool) {
@@ -97,6 +106,7 @@ final class Monitor: ObservableObject {
         timer.schedule(deadline: .now(), repeating: .seconds(slow ? 5 : 1),
                        leeway: .milliseconds(slow ? 400 : 40))
     }
+    private var lastPoll = -Double.infinity
     private var reading = false
     private let timer = DispatchSource.makeTimerSource(queue: .main)
 
@@ -128,6 +138,9 @@ final class Monitor: ObservableObject {
 
     func refresh(force: Bool = true) {
         guard !reading, !displayAsleep else { return }
+        // Coalesce re-arming the timer when switching from the panel to Dashboard.
+        if !force, ProcessInfo.processInfo.systemUptime - lastPoll < 0.35 { return }
+        lastPoll = ProcessInfo.processInfo.systemUptime
         reading = true
         let epoch = generation
         let cached = !force && (0..<10).contains(Date().timeIntervalSince(lastSnapshot)) ? power : nil
@@ -183,7 +196,7 @@ struct Panel: View {
             HStack {
                 Text(p.plugged ? "DC input" : "System load")
                 Spacer()
-                if p.plugged && p.limit.isFinite {
+                if p.matchedProfile {
                     Text("Limit " + number(p.limit," W")).foregroundStyle(sky)
                 }
             }.font(.callout)
@@ -278,7 +291,7 @@ struct Panel: View {
         .background(LinearGradient(colors: [Color(red:0.10,green:0.19,blue:0.22),
             Color(red:0.07,green:0.09,blue:0.14)], startPoint:.topLeading, endPoint:.bottomTrailing))
         .environment(\.colorScheme,.dark)
-        .onAppear { model.refresh() }
+
     }
 }
 
@@ -286,21 +299,24 @@ struct Panel: View {
 @MainActor
 final class StatusController: NSObject, NSPopoverDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let panel = NSPopover()
+    private var panel: NSPopover?
+    private var cleanup: DispatchWorkItem?
+    private weak var lastPanelHost: NSViewController?
+    private weak var lastDashboardHost: NSViewController?
     private let monitor = Monitor()
     private var observation: AnyCancellable?
     private var plugged: Bool?
 
     override init() {
         super.init()
-        panel.behavior = .transient
-        panel.delegate = self
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(showDashboard), name: .init("ShowDashboard"), object: nil)
         item.button?.target = self
-        item.button?.action = #selector(toggle)
+        if !CommandLine.arguments.contains("--benchmark-ui") && !CommandLine.arguments.contains("--check-layout") {
+            item.button?.action = #selector(toggle)
+        }
         item.button?.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         item.button?.imagePosition = .imageLeading
         observation = monitor.$power.sink { [weak self] p in
@@ -326,13 +342,18 @@ final class StatusController: NSObject, NSPopoverDelegate {
     }
 
     private var window: NSWindow?
+    private weak var activeExplorer: Explorer?
     @objc private func showDashboard(_ note: Notification) {
-        panel.performClose(nil)
+        panel?.performClose(nil)
+        cleanup?.cancel()
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: Dashboard(model: monitor)))
+            let explorer = Explorer()
+            activeExplorer = explorer
+            let w = NSWindow(contentViewController: NSHostingController(rootView: Dashboard(model: monitor, explorer: explorer)))
             w.title = "MacWatt " + versionLabel
             w.isReleasedWhenClosed = false
             w.center()
+            lastDashboardHost = w.contentViewController
             window = w
             NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: w)
             NotificationCenter.default.addObserver(self, selector: #selector(closed), name: NSWindow.willCloseNotification, object: w)
@@ -346,31 +367,54 @@ final class StatusController: NSObject, NSPopoverDelegate {
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
         monitor.dashboardOpen = false
         if monitor.test.active { monitor.test.stop("Dashboard closed") }
+        let closing = window
         window = nil
+        DispatchQueue.main.async { closing?.contentViewController = nil }
+        releaseUnusedMemory()
     }
+
+    // A single delayed pass after the last view closes, never on the sampling timer.
+    private func releaseUnusedMemory() {
+        cleanup?.cancel()
+        guard window == nil, panel == nil else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.window == nil, self.panel == nil else { return }
+            self.cleanup = nil
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+        cleanup = task
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.5,execute:task)
+    }
+
     @objc private func toggle() {
         guard let button = item.button else { return }
-        if panel.isShown { panel.performClose(nil); return }
+        if let panel { panel.performClose(nil); return }
+        cleanup?.cancel()
+        let panel = NSPopover()
+        panel.behavior = CommandLine.arguments.contains("--benchmark-ui") || CommandLine.arguments.contains("--check-layout") ? .applicationDefined : .transient
+        panel.delegate = self
+        self.panel = panel
         monitor.panelOpen = true
         let host = NSHostingController(rootView:
             Panel(model: monitor) { [weak self] height in
                 self?.resize(height)
             }.environment(\.locale, Locale(identifier: "en_US")))
         host.sizingOptions = []
+        lastPanelHost = host
         panel.contentViewController = host
         resize(monitor.advanced ? 680 : 420)
         panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
     private func resize(_ height: CGFloat) {
-        guard let screen = item.button?.window?.screen, height > 0 else { return }
+        guard let panel, let screen = item.button?.window?.screen, height > 0 else { return }
         let size = NSSize(width: 360, height: min(ceil(height), screen.visibleFrame.height - 44))
         if panel.contentSize != size { panel.contentSize = size }
     }
 
     // Exercise real windows without reading the contents of any other app.
-    func benchmark(_ stage: Int = 0) {
-        if stage == 1 { panel.behavior = .applicationDefined; toggle() }
+    func benchmark(_ stage: Int = 0, priorValid: Bool = true) {
+        if stage == 1 && panel == nil { toggle() }
         if stage == 2 { showDashboard(Notification(name: .init("ShowDashboard"))) }
         if stage == 3 { window?.close() }
         let names = ["eco", "panel", "dashboard", "eco-after"]
@@ -381,7 +425,7 @@ final class StatusController: NSObject, NSPopoverDelegate {
             var updates = 0, valid = true
             let observer = self.monitor.$power.dropFirst().sink { p in
                 updates += 1
-                valid = valid && p?.live == true && self.panel.isShown == (stage == 1)
+                valid = valid && p?.live == true && (self.panel?.isShown ?? false) == (stage == 1)
                     && self.monitor.dashboardOpen == (stage == 2)
                     && self.monitor.slow == (stage == 0 || stage == 3)
             }
@@ -397,29 +441,68 @@ final class StatusController: NSObject, NSPopoverDelegate {
                       number(end[1]," MiB RSS"), number(end[2]," MiB footprint"),
                       "idle/interrupt wakes",end[3]-initial[3],end[4]-initial[4])
                 fflush(stdout)
-                if stage == 3 { exit(0) }
-                self.benchmark(stage+1)
+                if stage == 3 {
+                    let released = self.lastPanelHost == nil && self.lastDashboardHost == nil
+                    print("View controllers released",released)
+                    exit(released && valid && priorValid ? 0 : 1)
+                }
+                self.benchmark(stage+1, priorValid:priorValid && valid)
             }
         }
     }
 
-    func checkLayout() {
+    private func checkSettledIdle() {
+        let start = ProcessInfo.processInfo.systemUptime
+        var before = [Double](repeating:0,count:5)
+        guard mw_usage(&before) == 1 else { exit(6) }
+        var samples = 0, valid = true
+        let observation = monitor.$power.dropFirst().sink { p in
+            samples += 1
+            valid = valid && self.monitor.slow && p?.live == true
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+60) {
+            observation.cancel()
+            var end = [Double](repeating:0,count:5)
+            guard mw_usage(&end) == 1 else { exit(6) }
+            let duration = ProcessInfo.processInfo.systemUptime-start
+            guard valid && abs(samples-12) <= 1 else { exit(9) }
+            print("Idle after repeated closes",samples,"samples",number((end[0]-before[0])*100/duration,"% CPU",3),
+                  number(end[1]," MiB RSS"), number(end[2]," MiB footprint"))
+            exit(0)
+        }
+    }
+
+    func checkLayout(round: Int = 1) {
         toggle()
         for (index, delay) in [1.0, 4.0, 5.0].enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard let window = self.panel.contentViewController?.view.window,
+                guard let window = self.panel?.contentViewController?.view.window,
                       let screen = window.screen else { exit(2) }
-                let view = self.panel.contentViewController!.view
+                guard let view = self.panel?.contentViewController?.view else { exit(2) }
                 let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
                 print("Panel", index, rect, "visible", screen.visibleFrame)
                 guard screen.visibleFrame.contains(rect) else { exit(1) }
                 if index == 2 {
                     self.showDashboard(Notification(name: .init("ShowDashboard")))
+                    self.activeExplorer?.tab = 5
+                    self.activeExplorer?.batteryTab = round-1
                     DispatchQueue.main.asyncAfter(deadline: .now()+1) {
+                        guard self.activeExplorer?.batteryTab == round-1 else { exit(8) }
                         guard let w = self.window, w.isVisible, w.screen?.visibleFrame.contains(w.frame) == true else { exit(3) }
                         print("Dashboard visible", w.frame)
                         w.close()
-                        exit(self.monitor.dashboardOpen ? 4 : 0)
+                        guard !self.monitor.dashboardOpen else { exit(4) }
+                        DispatchQueue.main.asyncAfter(deadline: .now()+2) {
+                            guard self.lastDashboardHost == nil, self.lastPanelHost == nil, self.activeExplorer == nil else { exit(5) }
+                            var usage = [Double](repeating:0,count:5)
+                            guard mw_usage(&usage) == 1 else { exit(6) }
+                            print("Closed cycle",round,number(usage[1]," MiB RSS"),number(usage[2]," MiB footprint"))
+                            if round < 3 && CommandLine.arguments.contains("--repeat-layout") {
+                                self.checkLayout(round:round+1)
+                            } else if CommandLine.arguments.contains("--check-idle") {
+                                self.checkSettledIdle()
+                            } else { exit(0) }
+                        }
                     }
                     return
                 }
@@ -430,8 +513,11 @@ final class StatusController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSPopover, closing === panel else { return }
         monitor.panelOpen = false
-        panel.contentViewController = nil
+        closing.contentViewController = nil
+        panel = nil
+        releaseUnusedMemory()
     }
 }
 
@@ -439,6 +525,27 @@ final class StatusController: NSObject, NSPopoverDelegate {
 @MainActor
 struct MacWattApp {
     static func main() {
+        if CommandLine.arguments.contains("--check-profile-stress") {
+            // Accelerated synthetic replay, separate from monitoring and sensor discovery.
+            var session = SessionStats(), p = Power()
+            let origin = Date()
+            p.smc = 1; p.external = 1; p.input = 15; p.voltage = 20; p.load = 5
+            p.packCurrent = 0.8; p.battery = 10; p.updated = origin.timeIntervalSince1970
+            p.bank1 = 4100; p.bank2 = 4101; p.bank3 = 4102; p.temperature = 30
+            let count = 72 * 3600
+            for second in 0...count {
+                p.percent = Double(min(100,second / 2400))
+                session.add(p,maxGap:2.5,time:Double(second),date:origin.addingTimeInterval(Double(second)))
+            }
+            let visited = session.profile.charge.filter { $0.seconds > 0 }
+            guard visited.count == 21, session.profile.discharge.count == 21,
+                  session.profile.discharge.allSatisfy({ $0.seconds == 0 }),
+                  abs(session.charged-720) < 0.001,
+                  visited.allSatisfy({ abs($0.watts-10)<0.001 && $0.widestSpread == 2 }),
+                  abs(session.chargingTrend.latest-10) < 0.001 else { exit(1) }
+            print("Synthetic profile replay passed",count+1,"samples · 42 fixed bands")
+            exit(0)
+        }
         if CommandLine.arguments.contains("--check-session") {
             var s = SessionStats(), p = Power()
             p.smc = 1; p.external = 1; p.load = 9; p.input = 12; p.battery = 3; p.voltage = 20
@@ -487,7 +594,7 @@ struct MacWattApp {
             s.breakContinuity()
             s.add(p,maxGap:6,time:12,date:start.addingTimeInterval(12))
             guard s.seconds == 1 else { exit(1) }
-            guard MemoryLayout<Power>.size == 21 * MemoryLayout<Double>.size else { exit(1) }
+            guard MemoryLayout<Power>.size == 22 * MemoryLayout<Double>.size else { exit(1) }
             let monitor = Monitor()
             guard monitor.slow else { exit(1) }
             monitor.dashboardOpen = true
@@ -496,10 +603,28 @@ struct MacWattApp {
             monitor.screenSleep(true)
             monitor.screenSleep(false)
             guard monitor.slow else { exit(1) }
-            print("Session and scheduling checks passed")
+            var adapter = Power()
+            adapter.external = 1; adapter.smc = 1; adapter.nominalVoltage = 20
+            adapter.voltage = 19.8; adapter.limit = 30
+            var check = SessionStats()
+            check.add(adapter,maxGap:2,time:0,date:start)
+            trial.start(); trial.add(adapter,at:0)
+            adapter.limit = 60
+            check.add(adapter,maxGap:2,time:1,date:start.addingTimeInterval(1))
+            trial.add(adapter,at:1)
+            guard check.profileChanges == 1, check.samples == 1, !trial.active else { exit(8) }
+            adapter.voltage = 9
+            guard !adapter.matchedProfile else { exit(9) }
+            guard BatteryProfile.check(), ChargingTrend.check() else { exit(7) }
+            print("Battery, session and scheduling checks passed")
             exit(0)
         }
-        if CommandLine.arguments.contains("--check-live") {
+        let extended = CommandLine.arguments.contains("--check-battery")
+        let adapterTest = CommandLine.arguments.contains("--check-adapter")
+        if extended || adapterTest || CommandLine.arguments.contains("--check-live") {
+            var trial = VoltageTest()
+            if adapterTest { trial.start() }
+            let count = extended ? 123 : (adapterTest ? 32 : 16)
             let start = DispatchTime.now()
             var n = 0, changes = 0, previous = Double.nan
             var times = [Double]()
@@ -508,24 +633,40 @@ struct MacWattApp {
             let observer = probe.$power.dropFirst().sink { result in
                 let t = Double(DispatchTime.now().uptimeNanoseconds-start.uptimeNanoseconds)/1e9
                 times.append(t)
+                if adapterTest { trial.add(result,at:t) }
                 if let p = result, p.live {
                     n += 1
                     if previous.isFinite && previous != p.watts { changes += 1 }
                     previous = p.watts
                 } else { previous = .nan }
-                if times.count == 16 {
+                if times.count == count {
                     let gaps = zip(times.dropFirst(),times).map { $0.0 - $0.1 }
                     if probe.stats.samples > 0 {
                         print("Voltage samples", probe.stats.samples, "min", probe.stats.low, "max", probe.stats.high, "SD", number(probe.stats.deviation, " V", 5))
                     } else {
                         print("No valid adapter voltage samples")
                     }
-                    print("SMC samples",n,"changes",changes,"mean interval",gaps.reduce(0,+)/15,"max interval",gaps.max() ?? 0)
-                    exit(n == 16 ? 0 : 1)
+                    let session = probe.stats.profile
+                    print("Profile coverage · charge",session.charge.reduce(0) { $0 + $1.seconds },"s · discharge",session.discharge.reduce(0) { $0 + $1.seconds },"s")
+                    print("SMC samples",n,"changes",changes,"mean interval",gaps.reduce(0,+)/Double(count-1),"max interval",gaps.max() ?? 0)
+                    if extended {
+                        let trend = probe.stats.chargingTrend
+                        print("Full charging minutes", number(trend.previous," W",2),number(trend.latest," W",2))
+                        for (mode,bands) in [("charge",session.charge),("discharge",session.discharge)] {
+                            for (index,b) in bands.enumerated() where b.seconds > 0 {
+                                print(mode,"lower bound",index*5,number(b.seconds," s"),number(b.watts," W",2),number(b.amps," A",3),number(b.peakTemperature," C"),number(b.widestSpread," mV"))
+                            }
+                        }
+                    }
+                    if adapterTest {
+                        print("Voltage test",trial.message,number(trial.span," s",2),"profile changes",probe.stats.profileChanges)
+                        if !trial.complete { exit(3) }
+                    }
+                    exit(n == count ? 0 : 1)
                 }
             }
             withExtendedLifetime((probe, observer)) {
-                RunLoop.main.run(until: Date().addingTimeInterval(25))
+                RunLoop.main.run(until: Date().addingTimeInterval(Double(count+10)))
             }
             exit(2)
         }
@@ -534,6 +675,7 @@ struct MacWattApp {
             let ok = mw_power(&p) == 1
             var d = Detail()
             mw_detail(&d)
+            print("Selected profile",p.matchedProfile,number(p.nominalVoltage," V"),number(p.limit," W"),"live",number(p.voltage," V",3))
             print("Build",versionLabel,"raw maximum",number(p.rawMaxMAh," mAh",0),"design",number(p.designMAh," mAh",0),"ratio",number(p.capacityRatio," %"),"spread",number(p.bankSpread," mV",0))
             print("Battery \(ok), SMC \(d.smc), HID \(d.hid), Energy \(d.energy), GPU valid \(d.gpu.isFinite)")
             exit(ok ? 0 : 1)
@@ -550,15 +692,18 @@ struct MacWattApp {
 }
 
 struct SessionStats {
+    var profile = BatteryProfile()
+    var profileChanges = 0
+    var chargingTrend = ChargingTrend()
     private var last: (Power, Double, Date)?
     var seconds = 0.0, systemWh = 0.0, inputWh = 0.0, charged = 0.0, discharged = 0.0
     var peak = 0.0, maxSpread = Double.nan, disconnects = 0
     var samples = 0, mean = 0.0, sumSquares = 0.0
     var low = Double.infinity, high = -Double.infinity, drop = Double.nan
     var deviation: Double { samples > 1 ? sqrt(max(0,sumSquares / Double(samples))) : .nan }
-    mutating func breakContinuity() { last = nil }
+    mutating func breakContinuity() { last = nil; chargingTrend = ChargingTrend() }
     mutating func add(_ reading: Power?, maxGap: Double, time: Double = ProcessInfo.processInfo.systemUptime, date: Date = Date()) {
-        guard let p = reading, p.live else { last = nil; return }
+        guard let p = reading, p.live else { breakContinuity(); return }
         defer { last = (p,time,date) }
         peak = max(peak,p.load)
         if p.bank1.isFinite {
@@ -566,10 +711,12 @@ struct SessionStats {
         }
         if let (_,t,d) = last {
             let dt = time - t
-            if dt <= 0 || dt > maxGap || abs(date.timeIntervalSince(d)-dt) >= 0.5 { last = nil }
+            if dt <= 0 || dt > maxGap || abs(date.timeIntervalSince(d)-dt) >= 0.5 { breakContinuity() }
         }
         if p.plugged {
-            if last.map({ !$0.0.plugged || abs($0.0.voltage-p.voltage)>1 }) ?? true {
+            let changed = last.map { p.changedProfile(from:$0.0) } ?? false
+            if changed { profileChanges += 1 }
+            if changed || (last.map({ !$0.0.plugged || abs($0.0.voltage-p.voltage)>1 }) ?? true) {
                 samples = 0; mean = 0; sumSquares = 0; low = .infinity; high = -.infinity; drop = .nan
             }
             samples += 1
@@ -581,10 +728,12 @@ struct SessionStats {
         }
         guard let (a,t,_) = last else { return }
         let dt = time - t
+        chargingTrend.add(a,p,dt)
         if a.plugged != p.plugged {
             if a.plugged { disconnects += 1 }
             return
         }
+        profile.add(a,p,dt)
         seconds += dt
         let k = dt / 7200
         systemWh += (a.load+p.load)*k
@@ -611,6 +760,7 @@ struct VoltageTest {
     private(set) var message = "Ready", count = 0
     private(set) var span = 0.0, low = Double.infinity, high = -Double.infinity
     private var first = 0.0, previous = 0.0, initial = 0.0
+    private var initialProfile: Power?
     mutating func start() {
         self = VoltageTest()
         active = true
@@ -623,7 +773,11 @@ struct VoltageTest {
             stop("Interrupted · live adapter data unavailable")
             return
         }
-        if count == 0 { first = time; initial = p.voltage }
+        if count == 0 { first = time; initial = p.voltage; initialProfile = p }
+        else if let initialProfile, p.changedProfile(from:initialProfile) {
+            stop("Interrupted · selected profile changed")
+            return
+        }
         else if time - previous > 2.5 || abs(p.voltage-initial) > 1 {
             stop("Interrupted · gap or voltage step over 1 V")
             return
@@ -650,6 +804,7 @@ final class Explorer: ObservableObject {
     @Published var query = "" { didSet { filterRows() } }
     @Published var tab = 0
     @Published var channelIndex = 0
+    @Published var batteryTab = 0
     @Published var login = SMAppService.mainApp.status
     @Published var loginError = ""
 
@@ -667,7 +822,7 @@ final class Explorer: ObservableObject {
     func probe(_ full: Bool) {
         busy = true
         output = ""
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let task = Process(), pipe = Pipe()
             task.executableURL = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("Probe")
             task.arguments = full ? ["--discover","3","1000"] : []
@@ -675,16 +830,19 @@ final class Explorer: ObservableObject {
             task.standardError = pipe
             do {
                 try task.run()
+                // Read the pipe even when the window closes so the child cannot block.
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 task.waitUntilExit()
+                guard self != nil else { return }
                 let text = String(decoding:data,as:UTF8.self)
                 let failed = task.terminationStatus != 0
                 DispatchQueue.main.async {
+                    guard let self else { return }
                     self.output = (failed ? "Incomplete scan · probe exited early\n" : "") + (text.isEmpty ? "No data available" : text)
                     self.busy = false
                 }
             } catch {
-                DispatchQueue.main.async { self.output = "Probe unavailable"; self.busy = false }
+                DispatchQueue.main.async { self?.output = "Probe unavailable"; self?.busy = false }
             }
         }
     }
@@ -693,7 +851,7 @@ final class Explorer: ObservableObject {
 
 struct Dashboard: View {
     @ObservedObject var model: Monitor
-    @StateObject private var explorer = Explorer()
+    @ObservedObject var explorer: Explorer
     var body: some View {
         let s = model.stats
         VStack(spacing:14) {
@@ -711,18 +869,40 @@ struct Dashboard: View {
                 Text("Settings").tag(3)
             }.pickerStyle(.segmented).labelsHidden()
             if explorer.tab == 5 {
-                if let p = model.power {
-                    VStack(alignment:.leading, spacing:9) {
+                Picker("Battery view", selection:$explorer.batteryTab) {
+                    Text("Overview").tag(0)
+                    Text("Charge curve").tag(1)
+                    Text("Discharge curve").tag(2)
+                }.pickerStyle(.segmented).labelsHidden()
+                if explorer.batteryTab != 0 {
+                    if explorer.batteryTab == 1 {
+                        LabeledContent("Last two full minutes of charging",
+                            value:number(s.chargingTrend.previous," W",2)+" → "+number(s.chargingTrend.latest," W",2))
+                    }
+                    if let p = model.power, !(0...90).contains(p.age) {
+                        Text("Waiting for a fresh macOS charge level. Band averages are paused.").font(.caption).foregroundStyle(.orange)
+                    }
+                    BatteryCurve(profile:s.profile, charging:explorer.batteryTab == 1)
+                } else if let p = model.power {
+                    VStack(alignment:.leading, spacing:7) {
                         HStack {
                             Text(number(p.percent,"%",0)).font(.largeTitle.bold())
                             Spacer()
                             Text(p.status)
                         }
                         ChannelChart(points:model.history,channel:.battery,compact:true)
+                        LabeledContent("Charge rate · relative to design",value:p.live && p.plugged && p.battery > 0.1 && p.packCurrent > 0 && p.designMAh > 0 ? number(1000*p.packCurrent/p.designMAh," C",3) : "—")
                         LabeledContent("Temperature / cycles", value:number(p.temperature," °C")+" / "+number(p.cycles,"",0))
                         if p.fresh {
                             LabeledContent("Pack",value:number(p.packVoltage," V",3)+" · "+number(p.packCurrent," A",3)+" · "+number(p.battery," W"))
                             if !p.plugged { LabeledContent("Time left · macOS estimate",value:number(p.remainingSeconds/60," min",0)) }
+                            else {
+                                Button("Inspect raw charging flags") {
+                                    explorer.tab = 2
+                                    explorer.query = "Reason raw"
+                                    explorer.probe(false)
+                                }.disabled(explorer.busy)
+                            }
                         }
                         Divider()
                         LabeledContent("Raw maximum / design",value:number(p.rawMaxMAh," mAh",0)+" / "+number(p.designMAh," mAh",0))
@@ -734,7 +914,7 @@ struct Dashboard: View {
                         Text("Bank readings require a validated pack sum. A single spread reading cannot establish battery health.").font(.caption).foregroundStyle(.secondary)
                     }
                 } else { Text("Waiting for battery data") }
-                Spacer()
+                Spacer(minLength:0)
             } else if explorer.tab == 4 {
                 let test = model.test
                 VStack(alignment:.leading, spacing:18) {
@@ -786,9 +966,9 @@ struct Dashboard: View {
                     if explorer.busy { ProgressView().controlSize(.small) }
                     TextField("Filter snapshot",text:$explorer.query)
                 }
-                Text("On-demand snapshot only. Raw channels may overlap or have unknown units.").foregroundStyle(.secondary)
+                Text(explorer.query == "Reason raw" ? "Raw macOS flags may be stale. They cannot identify a charging restriction on their own." : "On-demand snapshot only. Raw channels may overlap or have unknown units.").foregroundStyle(.secondary)
                 ScrollView([.horizontal,.vertical]) {
-                    Text(explorer.filtered)
+                    Text(explorer.busy ? "Reading…" : explorer.filtered.isEmpty && !explorer.output.isEmpty ? "No matching fields reported." : explorer.filtered)
                         .font(.system(.caption, design:.monospaced)).textSelection(.enabled)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             } else {
@@ -809,14 +989,20 @@ struct Dashboard: View {
                         LabeledContent("Thermal pressure",value:["Nominal","Fair","Serious","Critical"][min(3,max(0,ProcessInfo.processInfo.thermalState.rawValue))])
                     } else {
                         if p.plugged {
-                            LabeledContent("Profile limit / utilization",value:number(p.limit," W")+" / "+number(p.input/p.limit*100," %"))
+                            if p.matchedProfile {
+                                LabeledContent("Selected profile",value:number(p.nominalVoltage," V",2)+" × "+number(p.limit/p.nominalVoltage," A",2))
+                                LabeledContent("Limit / utilization",value:number(p.limit," W")+" / "+number(p.input/p.limit*100," %"))
+                            } else {
+                                Text("Profile unavailable or inconsistent with live voltage").foregroundStyle(.secondary)
+                            }
+                            LabeledContent("Observed profile changes",value:String(s.profileChanges))
                             LabeledContent("Min / mean / max",value:[s.low,s.mean,s.high].map { number($0," V",3) }.joined(separator:" / "))
                             LabeledContent("Voltage SD · " + String(s.samples) + " samples",value:number(s.deviation*1000," mV"))
                             LabeledContent("Largest drop at ≥0.1 A rise",value:number(s.drop*1000," mV"))
                             LabeledContent("Input − system − battery",value:number(p.input-p.load-p.battery," W",2))
                         }
-                        LabeledContent("Pack",value:number(p.packVoltage," V",3)+" · "+number(p.packCurrent," A",3)+" · "+number(p.battery," W"))
-                        LabeledContent("Max bank spread",value:number(s.maxSpread," mV",0))
+                        else { Text("Connect an adapter to view live input and profile data.").foregroundStyle(.secondary) }
+                        LabeledContent("Observed disconnects",value:String(s.disconnects))
                         Text("Sampled variation cannot measure ripple. Power residual includes timing differences.").font(.caption)
                     }
                 } else { Text("Waiting for valid AppleSMC readings") }

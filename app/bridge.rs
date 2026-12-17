@@ -5,10 +5,10 @@ extern "C" {
     fn sample(out: *mut i64, len: usize) -> i32;
     fn close_sensor();
     fn cpu_seconds() -> f64;
-    fn smc_live(values: *mut f64, count: usize);
+    fn smc_live(values: *mut f64, count: usize, on_battery: i32);
     fn external_state() -> i32;
     fn IOPSGetTimeRemainingEstimate() -> f64;
-    fn adapter_limit() -> f64;
+    fn adapter_limit(nominal: *mut f64) -> f64;
 }
 
 #[repr(C)]
@@ -17,7 +17,7 @@ pub struct Power {
     pack_voltage: f64, pack_current: f64, updated: f64, external: f64,
     charging: f64, percent: f64, cycles: f64, temperature: f64, limit: f64,
     smc: f64, bank1: f64, bank2: f64, bank3: f64, remaining_seconds: f64,
-    design_mah: f64, raw_max_mah: f64,
+    design_mah: f64, raw_max_mah: f64, nominal_voltage: f64,
 }
 
 // Reuse slow metadata only while the power source and live readings are valid.
@@ -26,12 +26,15 @@ pub unsafe extern "C" fn mw_live_update(frame: *mut Power) -> i32 {
     let Some(p) = frame.as_mut() else { return 0 };
     if p.smc != 1. || external_state() as f64 != p.external { return 0; }
     let mut live = [f64::NAN; 11];
-    smc_live(live.as_mut_ptr(), live.len());
+    smc_live(live.as_mut_ptr(), live.len(), (p.external == 0.) as i32);
     p.smc = 0.;
     p.bank1 = f64::NAN;
     p.bank2 = f64::NAN;
     p.bank3 = f64::NAN;
+    let previous_voltage = p.voltage;
     p.apply(live);
+    // A voltage step warrants refreshing the adapter menu before using its ceiling.
+    if p.external == 1. && (p.voltage-previous_voltage).abs() > 1. { return 0; }
     p.smc as i32
 }
 
@@ -40,7 +43,8 @@ pub unsafe extern "C" fn mw_power(out: *mut Power) -> i32 {
     if out.is_null() { return 0; }
     let mut x = [i64::MIN; 19];
     let ok = sample(x.as_mut_ptr(), x.len());
-    let limit = if ok == 1 { adapter_limit() } else { f64::NAN };
+    let mut nominal_voltage = f64::NAN;
+    let limit = if ok == 1 && x[11] == 1 { adapter_limit(&mut nominal_voltage) } else { f64::NAN };
     close_sensor();
     if ok != 1 { return 0; }
     let v = |i: usize| if x[i] == i64::MIN { f64::NAN } else { x[i] as f64 };
@@ -48,7 +52,7 @@ pub unsafe extern "C" fn mw_power(out: *mut Power) -> i32 {
         voltage: v(0)/1000., current: v(1)/1000., input: v(2)/1000.,
         battery: v(3)/1000., load: v(4)/1000., pack_voltage: v(8)/1000.,
         pack_current: v(9)/1000., updated: v(10), external: v(11),
-        charging: v(12), percent: v(13), cycles: v(14), temperature: v(15)/100., limit,
+        charging: v(12), percent: v(13), cycles: v(14), temperature: v(15)/100., limit, nominal_voltage,
         design_mah: if x[16] > 0 { v(16) } else { f64::NAN },
         raw_max_mah: if x[17] > 0 { v(17) } else { f64::NAN },
         remaining_seconds: if x[11] == 0 {
@@ -58,7 +62,7 @@ pub unsafe extern "C" fn mw_power(out: *mut Power) -> i32 {
         smc: 0., bank1: f64::NAN, bank2: f64::NAN, bank3: f64::NAN,
     };
     let mut live = [f64::NAN; 11];
-    smc_live(live.as_mut_ptr(), live.len());
+    smc_live(live.as_mut_ptr(), live.len(), (frame.external == 0.) as i32);
     frame.apply(live);
     out.write(frame);
     1
@@ -132,7 +136,7 @@ mod live_tests {
     #[test]
     fn discharge_retains_sign() {
         let mut p = frame(false);
-        p.apply([0.,0.,0.,6.,12000.,-500.,-6000.,29.,4000.,4000.,4000.]);
+        p.apply([f64::NAN,f64::NAN,0.,6.,12000.,-500.,-6000.,29.,4000.,4000.,4000.]);
         assert_eq!((p.smc,p.input,p.load,p.battery),(1.,0.,6.,-6.));
     }
 

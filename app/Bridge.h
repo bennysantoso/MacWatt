@@ -4,7 +4,7 @@
 typedef struct {
     double voltage, current, input, battery, load, packVoltage, packCurrent;
     double updated, external, charging, percent, cycles, temperature, limit;
-    double smc, bank1, bank2, bank3, remainingSeconds, designMAh, rawMaxMAh;
+    double smc, bank1, bank2, bank3, remainingSeconds, designMAh, rawMaxMAh, nominalVoltage;
 } Power;
 typedef struct {
     double tp, te, tg, gpu, cpu, spread, smc, hid, energy;
