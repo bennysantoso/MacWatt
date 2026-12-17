@@ -48,6 +48,30 @@ Only temperature and power-sensor usage pairs are matched. The als-temp service 
 
 The memory target is a physical footprint below 40 MiB once the app has settled after the last window closes. It replaces the earlier 40 MiB RSS target. Two runs of three open and close cycles settled at 37.2 and 37.4 MiB footprint with 82.8 MiB RSS. Footprint two seconds after a close ranged from 39.4 to 41.4 MiB. A vmmap snapshot during the settled minute attributed 37.4 MiB to dirty pages, including 11.6 MiB of live heap. The other 45 MiB or so of RSS is therefore clean memory, mostly file-backed framework pages, and exceeds 40 MiB on its own. Three cycles cannot rule out slow growth over days.
 
+### Energy totals
+
+On 17 and 18 December 2026 a test harness ran the app's session integration on live AppleSMC readings for about eight hours, at 1 s and at the 5 s Eco interval. Its Wh totals were compared with the running totals in the battery registry's PowerTelemetryData. Those counters add mW about once per second and are published about once per minute, so Wh is taken as their change divided by 3.6 million. The adapter was a 61 W Apple charger.
+
+| Window | Quantity | Counter Wh | 1 s | 5 s |
+|---|---|---:|---:|---:|
+| Charging 98 to 100%, 1,248 s | system | 1.4662 | +0.15% | -0.39% |
+| | DC input | 3.4797 | +0.06% | +0.08% |
+| | battery in | 2.0135 | -0.06% | +0.22% |
+| On battery and awake, 8,220 s | system | 2.0682 | +0.09% | +0.04% |
+| | battery out | 2.0682 | +0.24% | +1.50% |
+| Adapter connected, then removed, 510 s | system | 0.9964 | +0.15% | -0.77% |
+| | DC input | 1.1496 | -0.24% | -0.68% |
+| | battery in | 0.8678 | -0.09% | -0.42% |
+| | battery out | 0.7146 | +0.24% | -0.12% |
+| On battery after removal, 480 s | system | 0.9222 | -0.07% | -0.17% |
+| | battery out | 0.9222 | -0.31% | +2.82% |
+
+The two intervals that span a source change are skipped by design. Over five hours of mostly sleep, the 1 s total covered 242 of 18,194 s and stayed 0.009 Wh below the system counter. Sleep added no false energy. The DC input counter jumped by an impossible 70,390 Wh during that period, so input was compared only while charging.
+
+The comparison supports the integration, not absolute accuracy. The counters and AppleSMC probably share the same firmware measurements, and no external meter was used. The harness skips the app's plausibility filter and keeps sampling while the display is off, which the app does not. The battery showed 98 to 100% throughout, so lower charge levels are untested. Missing readings are covered only by `--check-session`.
+
+The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. The fix is in the source, but repeated unplugging on hardware is still untested.
+
 ### Reproduction and design boundary
 
 Run sh build.sh --test with rustc on PATH or via RUSTC. Run ./macwatt --discover 20 1000 as a normal user. This prints the current inventory and aggregate checks without saving samples. Different workloads, power sources and OS versions will change counts. The load trial was a separate experiment and is not triggered by the CLI. No external calibration, high-frequency ripple, sustained throttling, or isolated rail attribution was demonstrated.
