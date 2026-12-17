@@ -96,7 +96,7 @@ struct BatteryCurve: View {
                             HStack {
                                 Text(i == 20 ? "100%" : "\(i*5)–\(i*5+4)%").frame(width:64,alignment:.leading)
                                 GeometryReader { g in
-                                    Capsule().fill(charging ? Color.mint : Color.blue)
+                                    Capsule().fill(charging ? Color.chart : Color.blue)
                                         .frame(width:g.size.width*abs(band.watts)/maximum,height:6)
                                         .frame(maxHeight:.infinity)
                                 }

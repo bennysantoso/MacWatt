@@ -1,5 +1,12 @@
 import SwiftUI
 
+extension Color {
+    // System mint is too faint on a light window.
+    static let chart = Color(nsColor:NSColor(name:nil) {
+        $0.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .systemMint : NSColor(srgbRed:0,green:0.5,blue:0.47,alpha:1)
+    })
+}
+
 struct LivePoint {
     let time: Date
     let frame: Power
@@ -96,10 +103,13 @@ struct ChannelChart: View {
                     let p = CGPoint(x:x,y:y(v))
                     if connected { path.addLine(to:p) } else { path.move(to:p) }
                     connected = true
-                    ctx.fill(Path(ellipseIn:CGRect(x:x-1.5,y:y(v)-1.5,width:3,height:3)),with:.color(.mint))
+                    ctx.fill(Path(ellipseIn:CGRect(x:x-1.5,y:y(v)-1.5,width:3,height:3)),with:.color(.chart))
                 }
-                ctx.stroke(path,with:.color(.mint),lineWidth:1.6)
+                ctx.stroke(path,with:.color(.chart),lineWidth:1.6)
             }.frame(height:compact ? 30 : 58)
+                .accessibilityElement()
+                .accessibilityLabel(channel.name + ", last 60 seconds")
+                .accessibilityValue(number(current,unit,3))
             if !compact {
                 HStack {
                     Text("Min " + number(stats.low,unit,3))

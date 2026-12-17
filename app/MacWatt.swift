@@ -38,6 +38,11 @@ extension Power {
     var live: Bool { smc == 1 }
     var fresh: Bool { (live || (0...90).contains(age)) && (external == 1 || external == 0) }
     var watts: Double { fresh ? (plugged ? input : load) : .nan }
+    var timeLeft: String {
+        guard remainingSeconds.isFinite else { return "—" }
+        let minutes = Int((remainingSeconds / 60).rounded())
+        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+    }
     var status: String {
         guard fresh else { return "Waiting for data" }
         if !plugged { return "On battery" }
@@ -65,6 +70,9 @@ private struct Trend: View {
             }
             ctx.stroke(path, with:.color(tint), lineWidth:2)
         }.frame(height:34).padding(.vertical,4)
+            .accessibilityElement()
+            .accessibilityLabel("Power, last 60 seconds")
+            .accessibilityValue(number(points.last?.watts ?? .nan," W"))
     }
 }
 
@@ -226,7 +234,7 @@ struct Panel: View {
             line("Battery", p.status + " · " + number(p.percent, "%", 0))
             line("Battery temperature", number(p.temperature," °C"))
             if p.fresh && !p.plugged {
-                line("Time left · macOS estimate", number(p.remainingSeconds / 60," min",0))
+                line("Time left · macOS estimate", p.timeLeft)
             }
             line("Cycle count", number(p.cycles,"",0))
             line("IORegistry data age", p.age >= 0 ? number(p.age, " s",0) : "—")
@@ -268,7 +276,7 @@ struct Panel: View {
                     Text(versionLabel).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button { model.refresh() } label: { Image(systemName:"arrow.clockwise") }
-                        .buttonStyle(.plain).help("Refresh readings")
+                        .buttonStyle(.plain).help("Refresh readings").accessibilityLabel("Refresh readings")
                 }
                 if let p = model.power { summary(p) }
                 else { Text("Waiting for battery data").padding() }
@@ -565,6 +573,10 @@ struct MacWattApp {
             guard p.bankSpread == 3 else { exit(1) }
             p.bank2 = .nan
             guard p.bankSpread.isNaN else { exit(1) }
+            for (seconds,text) in [(Double.nan,"—"),(0,"0 min"),(3569,"59 min"),(3599,"1 h 0 min"),(53040,"14 h 44 min")] {
+                p.remainingSeconds = seconds
+                guard p.timeLeft == text else { exit(11) }
+            }
             let points = [1.0,1,2,3,Double.nan,5,6].enumerated().map { index, watts in
                 var f = p
                 f.battery = watts
@@ -810,6 +822,7 @@ final class Explorer: ObservableObject {
     @Published var busy = false
     @Published var query = "" { didSet { filterRows() } }
     @Published var tab = 0
+    @Published var confirmReset = false
     @Published var channelIndex = 0
     @Published var batteryTab = 0
     @Published var login = SMAppService.mainApp.status
@@ -856,6 +869,17 @@ final class Explorer: ObservableObject {
 
 }
 
+// Dashboard rows: label left, value right, matching the panel.
+private struct DataRow: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label.foregroundStyle(.secondary)
+            Spacer()
+            configuration.content
+        }.accessibilityElement(children:.combine)
+    }
+}
+
 struct Dashboard: View {
     @ObservedObject var model: Monitor
     @ObservedObject var explorer: Explorer
@@ -884,7 +908,7 @@ struct Dashboard: View {
                 if explorer.batteryTab != 0 {
                     if explorer.batteryTab == 1 {
                         LabeledContent("Last two full minutes of charging",
-                            value:number(s.chargingTrend.previous," W",2)+" → "+number(s.chargingTrend.latest," W",2))
+                            value:number(s.chargingTrend.previous," W",2)+" → "+number(s.chargingTrend.latest," W",2)).labeledContentStyle(DataRow())
                     }
                     if let p = model.power, !(0...90).contains(p.age) {
                         Text("Waiting for a fresh macOS charge level. Band averages are paused.").font(.caption).foregroundStyle(.orange)
@@ -902,7 +926,7 @@ struct Dashboard: View {
                         LabeledContent("Temperature / cycles", value:number(p.temperature," °C")+" / "+number(p.cycles,"",0))
                         if p.fresh {
                             LabeledContent("Pack",value:number(p.packVoltage," V",3)+" · "+number(p.packCurrent," A",3)+" · "+number(p.battery," W"))
-                            if !p.plugged { LabeledContent("Time left · macOS estimate",value:number(p.remainingSeconds/60," min",0)) }
+                            if !p.plugged { LabeledContent("Time left · macOS estimate",value:p.timeLeft) }
                             else {
                                 Button("Inspect raw charging flags") {
                                     explorer.tab = 2
@@ -919,7 +943,7 @@ struct Dashboard: View {
                         LabeledContent("Banks · mV",value:[p.bank1,p.bank2,p.bank3].map { number($0,"",0) }.joined(separator:" / "))
                         LabeledContent("Spread · current / session peak",value:number(p.bankSpread," mV",0)+" / "+number(s.maxSpread," mV",0))
                         Text("Bank readings require a validated pack sum. A single spread reading cannot establish battery health.").font(.caption).foregroundStyle(.secondary)
-                    }
+                    }.labeledContentStyle(DataRow())
                 } else { Text("Waiting for battery data") }
                 Spacer(minLength:0)
             } else if explorer.tab == 4 {
@@ -938,7 +962,7 @@ struct Dashboard: View {
                         Button("Start test") { model.test.start() }
                             .disabled(model.power?.live != true || model.power?.plugged != true)
                     }
-                }
+                }.labeledContentStyle(DataRow())
                 Spacer()
             } else if explorer.tab == 3 {
                 GroupBox {
@@ -986,38 +1010,45 @@ struct Dashboard: View {
                         Spacer()
                         Text(p.status)
                     }
-                    Trend(points:model.history,tint:.mint)
-                    if explorer.tab == 0 {
-                        LabeledContent("System · average / peak",value:number(s.seconds>0 ? s.systemWh*3600/s.seconds : .nan," W")+" / "+number(s.peak," W"))
-                        LabeledContent("System energy",value:number(s.systemWh," Wh",3))
-                        LabeledContent("DC input energy",value:number(s.inputWh," Wh",3))
-                        LabeledContent("Battery · in / out",value:number(s.charged," Wh",3)+" / "+number(s.discharged," Wh",3))
-                        LabeledContent("Observed disconnects",value:String(s.disconnects))
-                        LabeledContent("Thermal pressure",value:["Nominal","Fair","Serious","Critical"][min(3,max(0,ProcessInfo.processInfo.thermalState.rawValue))])
-                    } else {
-                        if p.plugged {
-                            if p.matchedProfile {
-                                LabeledContent("Selected profile",value:number(p.nominalVoltage," V",2)+" × "+number(p.limit/p.nominalVoltage," A",2))
-                                LabeledContent("Limit / utilization",value:number(p.limit," W")+" / "+number(p.input/p.limit*100," %"))
-                            } else {
-                                Text("Profile unavailable or inconsistent with live voltage").foregroundStyle(.secondary)
+                    Trend(points:model.history,tint:.chart)
+                    Group {
+                        if explorer.tab == 0 {
+                            LabeledContent("System · average / peak",value:number(s.seconds>0 ? s.systemWh*3600/s.seconds : .nan," W")+" / "+number(s.peak," W"))
+                            LabeledContent("System energy",value:number(s.systemWh," Wh",3))
+                            LabeledContent("DC input energy",value:number(s.inputWh," Wh",3))
+                            LabeledContent("Battery · in / out",value:number(s.charged," Wh",3)+" / "+number(s.discharged," Wh",3))
+                            LabeledContent("Observed disconnects",value:String(s.disconnects))
+                            LabeledContent("Thermal pressure",value:["Nominal","Fair","Serious","Critical"][min(3,max(0,ProcessInfo.processInfo.thermalState.rawValue))])
+                        } else {
+                            if p.plugged {
+                                if p.matchedProfile {
+                                    LabeledContent("Selected profile",value:number(p.nominalVoltage," V",2)+" × "+number(p.limit/p.nominalVoltage," A",2))
+                                    LabeledContent("Limit / utilization",value:number(p.limit," W")+" / "+number(p.input/p.limit*100," %"))
+                                } else {
+                                    Text("Profile unavailable or inconsistent with live voltage").foregroundStyle(.secondary)
+                                }
+                                LabeledContent("Observed profile changes",value:String(s.profileChanges))
+                                LabeledContent("Min / mean / max",value:[s.low,s.mean,s.high].map { number($0," V",3) }.joined(separator:" / "))
+                                LabeledContent("Voltage SD · " + String(s.samples) + " samples",value:number(s.deviation*1000," mV"))
+                                LabeledContent("Largest drop at ≥0.1 A rise",value:number(s.drop*1000," mV"))
+                                LabeledContent("Input − system − battery",value:number(p.input-p.load-p.battery," W",2))
                             }
-                            LabeledContent("Observed profile changes",value:String(s.profileChanges))
-                            LabeledContent("Min / mean / max",value:[s.low,s.mean,s.high].map { number($0," V",3) }.joined(separator:" / "))
-                            LabeledContent("Voltage SD · " + String(s.samples) + " samples",value:number(s.deviation*1000," mV"))
-                            LabeledContent("Largest drop at ≥0.1 A rise",value:number(s.drop*1000," mV"))
-                            LabeledContent("Input − system − battery",value:number(p.input-p.load-p.battery," W",2))
+                            else { Text("Connect an adapter to view live input and profile data.").foregroundStyle(.secondary) }
+                            LabeledContent("Observed disconnects",value:String(s.disconnects))
+                            Text("Sampled variation cannot measure ripple. Power residual includes timing differences.").font(.caption)
                         }
-                        else { Text("Connect an adapter to view live input and profile data.").foregroundStyle(.secondary) }
-                        LabeledContent("Observed disconnects",value:String(s.disconnects))
-                        Text("Sampled variation cannot measure ripple. Power residual includes timing differences.").font(.caption)
-                    }
+                    }.labeledContentStyle(DataRow())
                 } else { Text("Waiting for valid AppleSMC readings") }
                 Spacer()
                 HStack {
                     Text(number(s.seconds," s",0)+" covered · estimates in memory").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Reset session") { model.stats = SessionStats(); model.refresh() }
+                    Button("Reset session") { explorer.confirmReset = true }
+                        .confirmationDialog("Reset session?",isPresented:$explorer.confirmReset) {
+                            Button("Reset",role:.destructive) { model.stats = SessionStats(); model.refresh() }
+                        } message: {
+                            Text("Energy totals, voltage statistics and battery curves will be cleared. This cannot be undone.")
+                        }
                 }
             }
         }.monospacedDigit().padding(24).frame(width:580,height:550)
