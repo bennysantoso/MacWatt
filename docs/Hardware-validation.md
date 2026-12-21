@@ -48,6 +48,23 @@ Only temperature and power-sensor usage pairs are matched. The als-temp service 
 
 The memory target is a physical footprint below 40 MiB once the app has settled after the last window closes. It replaces the earlier 40 MiB RSS target. Two runs of three open and close cycles settled at 37.2 and 37.4 MiB footprint with 82.8 MiB RSS. Footprint two seconds after a close ranged from 39.4 to 41.4 MiB. A vmmap snapshot during the settled minute attributed 37.4 MiB to dirty pages, including 11.6 MiB of live heap. The other 45 MiB or so of RSS is therefore clean memory, mostly file-backed framework pages, and exceeds 40 MiB on its own. Three cycles cannot rule out slow growth over days.
 
+### Charging near full
+
+On 17 December 2026 the battery charged from 95 to 100% on a 61 W Apple charger at its 20 V, 59.8 W profile. The battery registry was read every 30 s, and it updated about once a minute. Power is its pack voltage times current.
+
+| Level | Readings | Time | Mean W | First to last W | Current mA |
+|---|---:|---|---:|---|---|
+| 95% | 2 | 18:41–18:42 | 18.32 | 18.91 → 17.73 | 1,418 → 1,329 |
+| 96% | 3 | 18:43–18:45 | 15.51 | 16.54 → 14.50 | 1,240 → 1,087 |
+| 97% | 3 | 18:46–18:48 | 12.89 | 13.78 → 12.08 | 1,033 → 906 |
+| 98% | 4 | 18:49–18:52 | 9.89 | 11.15 → 8.79 | 836 → 659 |
+| 99% | 17 | 18:53–19:09 | 5.53 | 8.32 → 3.56 | 624 → 267 |
+| 100% | 1 | 19:10 | 2.87 | 2.87 | 215 |
+
+Pack voltage stayed between 13.336 and 13.343 V while current fell, so the taper is consistent with a constant-voltage stage. Earlier, at 95%, `--check-battery` took 123 of 123 live samples at a mean of 24.05 W and 1.804 A. Its two full minutes measured 25.20 and 22.98 W, with a peak of 31.3 °C and a 15 mV bank spread.
+
+This covers one charge on one charger. System load was not held constant, and builds ran during part of it. The taper cannot be separated from load or temperature changes. Levels below 95% and other adapters are untested.
+
 ### Energy totals
 
 On 17 and 18 December 2026 a test harness ran the app's session integration on live AppleSMC readings for about eight hours, at 1 s and at the 5 s Eco interval. Its Wh totals were compared with the running totals in the battery registry's PowerTelemetryData. Those counters add mW about once per second and are published about once per minute, so Wh is taken as their change divided by 3.6 million. The adapter was a 61 W Apple charger.
