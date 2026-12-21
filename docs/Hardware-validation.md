@@ -89,6 +89,29 @@ The comparison supports the integration, not absolute accuracy. The counters and
 
 The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. The fix is in the source, but repeated unplugging on hardware is still untested.
 
+### MacBook Pro M1
+
+On 21 December 2026 the 0.4.0-dev pre-release ran on a 13-inch MacBook Pro M1 (MacBookPro17,1) with macOS 27.2.1 (26B131). It was on battery at 31%, with 991 cycles and a raw maximum of 4,218 of 5,103 design mAh. The bundled Probe ran a 10-second live check and `--hardware 3 1000`.
+
+| Provider | M1 candidates | Changed between readings | M5 candidates |
+|---|---:|---:|---:|
+| AppleSMC | 309 | 193 | 299 |
+| IOHID temperature | 57 | 28 | 47 |
+| IOHID voltage | 38 | 29 | 42 |
+| IOHID current | 36 | 22 | 39 |
+| IOReport Energy Model | 97 | 1 | 167 |
+| IOReport CPU Stats | 16 | 16 | 72 |
+| IOReport GPU Stats | 130 | 34 | 133 |
+
+The SMC index returned 1,764 entries with 37 lookup errors. Every AppleSMC key the app reads for power and battery was present and numeric: B0AV, B0AC, B0AP, BC1V–BC3V, B0AT, TB0T, B0CT, PSTR, VD0R, ID0R and PDTR. B0AV × B0AC matched B0AP within 0.14 mW and the bank sum matched B0AV within 1 mV. The live check read 10 of 10 samples with no failures at 0.054% of one core.
+
+- No Tg candidates exist, so the Tg estimate is unavailable. Tp and Te were present.
+- As on M5, only GPU Energy changed. CPU Energy showed no positive delta.
+- The six candidate cell currents were unavailable.
+- The battery registry snapshot was stale. It kept the same update stamp for 48 s and reported −21.9 W while AppleSMC read −7.7 W. The app uses the live AppleSMC values when they pass validation.
+
+Adapter readings, charging, the voltage test and the menu bar app's charts were not tested on this Mac.
+
 ### Reproduction and design boundary
 
 Run sh build.sh --test with rustc on PATH or via RUSTC. Run ./macwatt --discover 20 1000 as a normal user. This prints the current inventory and aggregate checks without saving samples. Different workloads, power sources and OS versions will change counts. The load trial was a separate experiment and is not triggered by the CLI. No external calibration, high-frequency ripple, sustained throttling, or isolated rail attribution was demonstrated.

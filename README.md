@@ -27,7 +27,7 @@ Available readings depend on the Mac, power state and macOS version. The initial
 
 Recent validation on one M5 MacBook Air covered 30 W and 60 W adapters, a 30-second voltage test and two-minute battery profiles near 99% charge. Other charge levels and live USB-PD renegotiation still need validation. Eco samples every five seconds with the windows closed.
 
-Build from source while the [roadmap](docs/Roadmap.md) is in progress. There is no stable 1.0.0 release yet. Development builds are published as [pre-releases](https://github.com/bennysantoso/MacWatt/releases) with a ZIP and SHA-256 checksum for testing on Apple Silicon. They are ad-hoc signed and not notarized, so macOS blocks the first launch: open **System Settings → Privacy & Security** and click **Open Anyway**. Development builds have been tested on one M5 MacBook Air.
+Build from source while the [roadmap](docs/Roadmap.md) is in progress. There is no stable 1.0.0 release yet. Development builds are published as [pre-releases](https://github.com/bennysantoso/MacWatt/releases) with a ZIP and SHA-256 checksum for testing on Apple Silicon. They are ad-hoc signed and not notarized, so macOS blocks the first launch: open **System Settings → Privacy & Security** and click **Open Anyway**. Development builds have been tested on one M5 MacBook Air. An M1 MacBook Pro passed a sensor check on battery; see [hardware validation](docs/Hardware-validation.md#macbook-pro-m1).
 
 ## Requirements for a source build
 
