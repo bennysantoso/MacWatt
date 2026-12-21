@@ -47,25 +47,32 @@ pub unsafe extern "C" fn mw_power(out: *mut Power) -> i32 {
     let limit = if ok == 1 && x[11] == 1 { adapter_limit(&mut nominal_voltage) } else { f64::NAN };
     close_sensor();
     if ok != 1 { return 0; }
-    let v = |i: usize| if x[i] == i64::MIN { f64::NAN } else { x[i] as f64 };
-    let mut frame = Power {
-        voltage: v(0)/1000., current: v(1)/1000., input: v(2)/1000.,
-        battery: v(3)/1000., load: v(4)/1000., pack_voltage: v(8)/1000.,
-        pack_current: v(9)/1000., updated: v(10), external: v(11),
-        charging: v(12), percent: v(13), cycles: v(14), temperature: v(15)/100., limit, nominal_voltage,
-        design_mah: if x[16] > 0 { v(16) } else { f64::NAN },
-        raw_max_mah: if x[17] > 0 { v(17) } else { f64::NAN },
-        remaining_seconds: if x[11] == 0 {
-            let seconds = IOPSGetTimeRemainingEstimate();
-            if seconds.is_finite() && seconds >= 0. { seconds } else { f64::NAN }
-        } else { f64::NAN },
-        smc: 0., bank1: f64::NAN, bank2: f64::NAN, bank3: f64::NAN,
-    };
+    let mut frame = Power::from_registry(&x, limit, nominal_voltage);
     let mut live = [f64::NAN; 11];
     smc_live(live.as_mut_ptr(), live.len(), (frame.external == 0.) as i32);
     frame.apply(live);
     out.write(frame);
     1
+}
+
+impl Power {
+    // Field positions follow sample() in sensors.m.
+    unsafe fn from_registry(x: &[i64; 19], limit: f64, nominal_voltage: f64) -> Power {
+        let v = |i: usize| if x[i] == i64::MIN { f64::NAN } else { x[i] as f64 };
+        Power {
+            voltage: v(0)/1000., current: v(1)/1000., input: v(2)/1000.,
+            battery: v(3)/1000., load: v(4)/1000., pack_voltage: v(8)/1000.,
+            pack_current: v(9)/1000., updated: v(10), external: v(11),
+            charging: v(12), percent: v(13), cycles: v(14), temperature: v(15)/100., limit, nominal_voltage,
+            design_mah: if x[16] > 0 { v(16) } else { f64::NAN },
+            raw_max_mah: if x[17] > 0 { v(17) } else { f64::NAN },
+            remaining_seconds: if x[11] == 0 {
+                let seconds = IOPSGetTimeRemainingEstimate();
+                if seconds.is_finite() && seconds >= 0. { seconds } else { f64::NAN }
+            } else { f64::NAN },
+            smc: 0., bank1: f64::NAN, bank2: f64::NAN, bank3: f64::NAN,
+        }
+    }
 }
 
 #[repr(C)]
@@ -152,6 +159,25 @@ mod live_tests {
         let mut p = frame(false);
         p.apply(AC);
         assert_eq!(p.smc,0.);
+    }
+
+    // The bridge reads sensors.m output by position. A shifted field fails these ranges.
+    #[test]
+    fn registry_fields_keep_their_positions() {
+        let mut x = [i64::MIN; 19];
+        let ok = unsafe { sample(x.as_mut_ptr(), x.len()) };
+        unsafe { close_sensor() };
+        if ok != 1 { eprintln!("skipped: no battery registry"); return; }
+        let p = unsafe { Power::from_registry(&x, f64::NAN, f64::NAN) };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        assert!((5.0..=20.).contains(&p.pack_voltage), "pack V {}", p.pack_voltage);
+        assert!(p.pack_current.abs() <= 30., "pack A {}", p.pack_current);
+        assert!((0.0..=100.).contains(&p.percent), "percent {}", p.percent);
+        assert!(p.external == 0. || p.external == 1., "external {}", p.external);
+        assert!((now-p.updated).abs() < 86400., "update time {}", p.updated);
+        assert!((0.0..=100000.).contains(&p.cycles), "cycles {}", p.cycles);
+        assert!(p.temperature.is_nan() || (-20.0..=80.).contains(&p.temperature), "temperature {}", p.temperature);
+        assert!(p.design_mah.is_nan() || (1000.0..=20000.).contains(&p.design_mah), "design {}", p.design_mah);
     }
 
     #[test]

@@ -97,6 +97,8 @@ The stress check replays 259,201 synthetic samples. It tests the fixed-size aggr
 
 Run `./build/MacWatt.app/Contents/MacOS/MacWatt --benchmark-ui` from the project root. A temporary process opens and closes its own windows. Keep the display awake and the windows visible. Each of four phases has two seconds of settling time and 25 seconds of measurement. Discard phases marked invalid. Results include CPU as a percentage of one core, resident size, physical footprint and process wakeup counter deltas. RSS and footprint use different accounting. Neither measures battery drain.
 
+To watch the readings under load, run `sh tools/load-test.sh 50 1`. It holds CPU, RAM and GPU near 50% of the whole system for one minute and stops if the Mac becomes critically hot. The first value is 50 to 80 and the second is minutes, or seconds such as `30s`. It needs Xcode Command Line Tools.
+
 For an additional check run `./build/MacWatt.app/Contents/MacOS/MacWatt --check-layout --repeat-layout --check-idle`. The test opens three battery views in turn, checks window bounds and controller release, then measures a minute of background activity. Keep the display awake and leave the test windows alone until they close. A successful run checks delivery and cleanup. It does not certify energy savings or enforce an RSS threshold.
 
 ### Verify live monitoring
