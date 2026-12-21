@@ -12,7 +12,8 @@ for unit in hardware sensors; do
     clang -fobjc-arc -O2 -c "$unit.m" -o "$tmp/$unit.o"
 done
 "${RUSTC:-rustc}" --edition 2021 --cfg macwatt_app -A dead_code --crate-type staticlib -C panic=abort -O app/bridge.rs -o "$tmp/libengine.a"
-xcrun swiftc -module-cache-path "$PWD/build/ModuleCache" -parse-as-library -O -import-objc-header app/Bridge.h app/MacWatt.swift app/Channels.swift app/BatteryProfile.swift \
+# swiftc ignores MACOSX_DEPLOYMENT_TARGET and defaults to the build Mac's macOS.
+xcrun swiftc -target "arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET" -module-cache-path "$PWD/build/ModuleCache" -parse-as-library -O -import-objc-header app/Bridge.h app/MacWatt.swift app/Channels.swift app/BatteryProfile.swift \
     "$tmp/libengine.a" "$tmp/hardware.o" "$tmp/sensors.o" -framework IOKit -framework Foundation \
     -o "$app/Contents/MacOS/MacWatt"
 "${RUSTC:-rustc}" --edition=2021 -O main.rs -C link-arg="$tmp/sensors.o" -C link-arg="$tmp/hardware.o" -l framework=Foundation -l framework=IOKit -l objc -o "$app/Contents/MacOS/Probe"

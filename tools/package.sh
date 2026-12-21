@@ -12,6 +12,10 @@ if [ "${GITHUB_REF_TYPE:-}" = tag ]; then test "$GITHUB_REF_NAME" = "v$version";
 for exe in MacWatt Probe; do
     file="$app/Contents/MacOS/$exe"
     test "$(lipo -archs "$file")" = arm64
+    minos=$(vtool -show-build "$file" | awk '/minos/ {print $2}')
+    if [ "$minos" != "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" ]; then
+        echo "$exe requires macOS $minos" >&2; exit 1
+    fi
     if strings "$file" | grep -q '/Users/'; then echo 'Local path in binary' >&2; exit 1; fi
 done
 if [ -n "$channel" ]; then
