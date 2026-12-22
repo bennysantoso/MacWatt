@@ -63,7 +63,7 @@ On 17 December 2026 the battery charged from 95 to 100% on a 61 W Apple charger 
 
 Pack voltage stayed between 13.336 and 13.343 V while current fell, so the taper is consistent with a constant-voltage stage. Earlier, at 95%, `--check-battery` took 123 of 123 live samples at a mean of 24.05 W and 1.804 A. Its two full minutes measured 25.20 and 22.98 W, with a peak of 31.3 °C and a 15 mV bank spread.
 
-This covers one charge on one charger. System load was not held constant, and builds ran during part of it. The taper cannot be separated from load or temperature changes. A lower range on another adapter is covered in the next section.
+This covers one charge on one charger. System load was not held constant, and builds ran during part of it. The taper cannot be separated from load or temperature changes. Lower levels are covered in the next sections.
 
 ### Charging from 12 to 23%
 
@@ -75,11 +75,39 @@ On 22 December 2026 the M5 MacBook Air charged on an Advan charger, sold as 45�
 | 15–19% | 6 | 21:45–21:47 | 48.41 | 4.104 | 55.62 | 31.6 |
 | 20–23% | 5 | 21:48–21:50 | 49.65 | 4.172 | 55.56 | 31.9 |
 
-Input voltage drifted from 19.311 to 19.245 V. The 30-second voltage test completed with 32 samples between 19.301 and 19.311 V and no profile change. Battery power dipped to about 45.5 W for two readings at 18 to 19% while input and system power stayed level. The cause is unknown. Levels from 24 to 94% are untested.
+Input voltage drifted from 19.311 to 19.245 V. The 30-second voltage test completed with 32 samples between 19.301 and 19.311 V and no profile change. Battery power dipped to about 45.5 W for two readings at 18 to 19% while input and system power stayed level. The cause is unknown. Higher levels were recorded on another charger, as described below.
 
 ### Repeated unplugging
 
 The charger was then unplugged five times with the dashboard open, 16 to 25 s apart. The app counted 0 to 5, one per removal, and the macOS power source log recorded the same five. The 5 s Eco interval was not tested this way. The displayed system peak rose from 14.3 to 26.4 W across the reconnects, so it can include short transients.
+
+### Charging from 25 to 100%
+
+After the unplug test, the same Mac charged on the 61 W Apple charger at 20 V and 2.99 A, from 22:45 on 22 December to 00:53 on 23 December 2026. The Probe read AppleSMC every 30 s and returned all 257 readings without a gap.
+
+| Level | Readings | Time | Mean battery W | Mean battery A | Mean input W | Mean system W | Peak °C |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 25–39% | 20 | 22:45–22:54 | 50.58 | 4.204 | 56.60 | 5.59 | 31.5 |
+| 40–54% | 20 | 22:55–23:04 | 50.86 | 4.134 | 56.58 | 5.73 | 31.5 |
+| 55–59% | 8 | 23:05–23:08 | 47.57 | 3.830 | 54.05 | 5.61 | 31.4 |
+| 60–74% | 28 | 23:09–23:22 | 37.54 | 2.965 | 46.55 | 8.78 | 32.2 |
+| 75–79% | 14 | 23:23–23:29 | 25.99 | 2.024 | 40.56 | 12.94 | 34.0 |
+| 80–89% | 28 | 23:30–23:43 | 26.53 | 2.022 | 31.78 | 4.42 | 34.1 |
+| 90–94% | 20 | 23:44–23:53 | 18.34 | 1.376 | 23.23 | 4.24 | 31.5 |
+| 95–99% | 57 | 23:54–00:22 | 6.47 | 0.485 | 11.17 | 3.96 | 29.6 |
+| 100% | 62 | 00:22–00:53 | 1.99 | 0.149 | 6.59 | 3.97 | 27.4 |
+
+Charging current fell in three stages, each while pack voltage held nearly level:
+
+- From 57 to 61% at about 12.50 V, current fell from 3.98 to 3.16 A.
+- From 72 to 76% at about 12.81 V, current fell from 3.02 to 2.01 A. It then stayed near 2.0 A up to 89%.
+- From 90% at about 13.33 V, current fell until charging stopped at 100%, about 28 minutes after 100% first appeared.
+
+The first and last declines occurred while system power was mostly 4 to 6 W, and input power fell with battery power. Neither is explained by system load or by the adapter limit. Pack temperature was slightly falling in both. System load varied between 72 and 79%, so the second stage is less clean, but the lower current remained at 80–89% with system power near 4.4 W. The voltage plateaus suggest staged charging control. The Mac does not report a reason, so MacWatt should not name one.
+
+One load burst at 63% raised system power to 36.6 W and cut battery power to 20.5 W while input stayed at 56.4 W. At 95% the battery took 11.5 W, against 18.3 W on 17 December with the same charger model. The cause of that difference is unknown.
+
+The 30-second voltage test completed with 32 samples between 19.649 and 19.652 V and no profile change. Levels above 23% have been recorded on this charger only, and the app's own charge curve was not compared with this log.
 
 ### Energy totals
 

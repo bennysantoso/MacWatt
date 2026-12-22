@@ -10,11 +10,11 @@ This list tracks open items only. The [README](../README.md) describes features 
 
 ### 0.3.0 · Charger
 
-- [ ] Repeat the voltage test with different adapters and controlled reconnects. Verify the profile-change counter against an actual contract transition, including a change at the same voltage.
+- [ ] Verify that a reconnect starts a new voltage series. Verify the profile-change counter against an actual contract transition, including a change at the same voltage.
 
 ### 0.4.0 · Battery
 
-- [ ] Validate the curves over multiple state-of-charge bands and different adapters. Verify sustained taper separately from changes in load or temperature before assigning charging reasons.
+- [ ] Compare the app's charge curve with an independent log, and record levels above 23% on a second adapter. Do not assign charging reasons from the observed taper alone.
 
 ## Deferred work from 0.5.0 onwards
 
