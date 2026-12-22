@@ -14,7 +14,7 @@ This list tracks open items only. The [README](../README.md) describes features 
 
 ### 0.4.0 · Battery
 
-- [ ] Compare the app's charge curve with an independent log, and record levels above 23% on a second adapter. Do not assign charging reasons from the observed taper alone.
+- [ ] Record charge levels above 23% on a second adapter and compare the discharge curve with a separate log. Do not assign charging reasons from the observed taper alone.
 
 ## Deferred work from 0.5.0 onwards
 

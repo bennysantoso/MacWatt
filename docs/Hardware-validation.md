@@ -107,7 +107,9 @@ The first and last declines occurred while system power was mostly 4 to 6 W, and
 
 One load burst at 63% raised system power to 36.6 W and cut battery power to 20.5 W while input stayed at 56.4 W. At 95% the battery took 11.5 W, against 18.3 W on 17 December with the same charger model. The cause of that difference is unknown.
 
-The 30-second voltage test completed with 32 samples between 19.649 and 19.652 V and no profile change. Levels above 23% have been recorded on this charger only, and the app's own charge curve was not compared with this log.
+The 30-second voltage test completed with 32 samples between 19.649 and 19.652 V and no profile change. Levels above 23% have been recorded on this charger only.
+
+The app's charge curve ran during the same charge and was compared with this log in its 16 bands from 25 to 100%, using only log readings above 0.1 W as the app does. Mean power agreed within 2.0% in 15 bands. The 60–64% band differed by 4.4% (38.03 W in the app, 36.44 W in the log), because the log caught the short load burst in one of only nine readings. Peak temperature agreed within 0.1 °C and peak bank spread within 3 mV. The app covered 123.6 minutes against about 126 in the log, with the largest shortfall in the first band. Both read AppleSMC, so this checks the app's averaging and banding, not absolute accuracy.
 
 ### Energy totals
 
