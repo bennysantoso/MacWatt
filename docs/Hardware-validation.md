@@ -63,7 +63,23 @@ On 17 December 2026 the battery charged from 95 to 100% on a 61 W Apple charger 
 
 Pack voltage stayed between 13.336 and 13.343 V while current fell, so the taper is consistent with a constant-voltage stage. Earlier, at 95%, `--check-battery` took 123 of 123 live samples at a mean of 24.05 W and 1.804 A. Its two full minutes measured 25.20 and 22.98 W, with a peak of 31.3 °C and a 15 mV bank spread.
 
-This covers one charge on one charger. System load was not held constant, and builds ran during part of it. The taper cannot be separated from load or temperature changes. Levels below 95% and other adapters are untested.
+This covers one charge on one charger. System load was not held constant, and builds ran during part of it. The taper cannot be separated from load or temperature changes. A lower range on another adapter is covered in the next section.
+
+### Charging from 12 to 23%
+
+On 22 December 2026 the M5 MacBook Air charged on an Advan charger, sold as 45–60 W, that offered a 20 V, 3 A profile. The Probe read AppleSMC every 30 s. The rows cover the uninterrupted charge before the unplug test.
+
+| Level | Readings | Time | Mean battery W | Mean battery A | Mean input W | Peak °C |
+|---|---:|---|---:|---:|---:|---:|
+| 12–14% | 4 | 21:43–21:44 | 49.37 | 4.219 | 55.69 | 31.2 |
+| 15–19% | 6 | 21:45–21:47 | 48.41 | 4.104 | 55.62 | 31.6 |
+| 20–23% | 5 | 21:48–21:50 | 49.65 | 4.172 | 55.56 | 31.9 |
+
+Input voltage drifted from 19.311 to 19.245 V. The 30-second voltage test completed with 32 samples between 19.301 and 19.311 V and no profile change. Battery power dipped to about 45.5 W for two readings at 18 to 19% while input and system power stayed level. The cause is unknown. Levels from 24 to 94% are untested.
+
+### Repeated unplugging
+
+The charger was then unplugged five times with the dashboard open, 16 to 25 s apart. The app counted 0 to 5, one per removal, and the macOS power source log recorded the same five. The 5 s Eco interval was not tested this way. The displayed system peak rose from 14.3 to 26.4 W across the reconnects, so it can include short transients.
 
 ### Energy totals
 
@@ -87,7 +103,7 @@ The two intervals that span a source change are skipped by design. Over five hou
 
 The comparison supports the integration, not absolute accuracy. The counters and AppleSMC probably share the same firmware measurements, and no external meter was used. The harness skips the app's plausibility filter and keeps sampling while the display is off, which the app does not. The battery showed 98 to 100% throughout, so lower charge levels are untested. Missing readings are covered only by `--check-session`.
 
-The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. The fix is in the source, but repeated unplugging on hardware is still untested.
+The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. With the fix, five of five removals were counted, as described above.
 
 ### MacBook Pro M1
 
@@ -108,7 +124,7 @@ The SMC index returned 1,764 entries with 37 lookup errors. Every AppleSMC key t
 - No Tg candidates exist, so the Tg estimate is unavailable. Tp and Te were present.
 - As on M5, only GPU Energy changed. CPU Energy showed no positive delta.
 - The six candidate cell currents were unavailable.
-- The battery registry snapshot was stale. It kept the same update stamp for 48 s and reported −21.9 W while AppleSMC read −7.7 W. The app uses the live AppleSMC values when they pass validation.
+- The battery registry snapshot was 48 s old during the scan and reported −21.9 W while AppleSMC read −7.7 W. On M5 the registry updated about once a minute, so this age is probably normal and the two values cover different moments. The app uses the live AppleSMC values when they pass validation.
 
 Adapter readings, charging, the voltage test and the menu bar app's charts were not tested on this Mac.
 

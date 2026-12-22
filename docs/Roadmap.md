@@ -18,7 +18,7 @@ This list tracks open items only. The [README](../README.md) describes features 
 
 ## Deferred work from 0.5.0 onwards
 
-- [ ] Repeat the Wh comparison at lower charge levels. Confirm the disconnect counter with repeated unplugging on hardware.
+- [ ] Repeat the Wh comparison at lower charge levels.
 - [ ] Validate selected sensor readings across devices. Investigate CPU energy and internal rail identifiers. Document unsupported channels when evidence is insufficient.
 - [ ] Verify temperature grouping and throttling indicators under repeatable workloads. Keep electrical ripple and uncalibrated rail wattage out of the reported measurements.
 
