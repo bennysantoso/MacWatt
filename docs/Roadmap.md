@@ -8,17 +8,9 @@ This list tracks open items only. The [README](../README.md) describes features 
 
 - [ ] Repeat matched on/off trials over longer quiet sessions. The short trial could not resolve the app's contribution above system variation.
 
-### 0.3.0 · Charger
-
-- [ ] Verify that a reconnect starts a new voltage series. Verify the profile-change counter against an actual contract transition, including a change at the same voltage.
-
-### 0.4.0 · Battery
-
-- [ ] Record charge levels above 23% on a second adapter. Do not assign charging reasons from the observed taper alone.
-
 ## Deferred work from 0.5.0 onwards
 
-- [ ] Repeat the Wh comparison while charging at lower levels.
+- [ ] Verify the profile-change counter when a charger switches to another voltage. A change at the same voltage is validated.
 - [ ] Validate selected sensor readings across devices. Investigate CPU energy and internal rail identifiers. Document unsupported channels when evidence is insufficient.
 - [ ] Verify temperature grouping and throttling indicators under repeatable workloads. Keep electrical ripple and uncalibrated rail wattage out of the reported measurements.
 

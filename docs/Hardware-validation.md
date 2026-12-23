@@ -79,7 +79,9 @@ Input voltage drifted from 19.311 to 19.245 V. The 30-second voltage test comple
 
 ### Repeated unplugging
 
-The charger was then unplugged five times with the dashboard open, 16 to 25 s apart. The app counted 0 to 5, one per removal, and the macOS power source log recorded the same five. The 5 s Eco interval was not tested this way. The displayed system peak rose from 14.3 to 26.4 W across the reconnects, so it can include short transients.
+The charger was then unplugged five times with the dashboard open, 16 to 25 s apart. The app counted 0 to 5, one per removal, and the macOS power source log recorded the same five. The displayed system peak rose from 14.3 to 26.4 W across the reconnects, so it can include short transients.
+
+On 23 December 2026 the test was repeated on the 61 W Apple charger with Eco on and the windows closed, so the app sampled every 5 s. The charger was removed five times between 08:03 and 08:07, for 22 to 25 s each. The app counted 0 to 5 and the macOS power log shows the same five. Shorter removals were not tested and could fall between two samples.
 
 ### Charging from 25 to 100%
 
@@ -107,7 +109,7 @@ The first and last declines occurred while system power was mostly 4 to 6 W, and
 
 One load burst at 63% raised system power to 36.6 W and cut battery power to 20.5 W while input stayed at 56.4 W. At 95% the battery took 11.5 W, against 18.3 W on 17 December with the same charger model. The cause of that difference is unknown.
 
-The 30-second voltage test completed with 32 samples between 19.649 and 19.652 V and no profile change. Levels above 23% have been recorded on this charger only.
+The 30-second voltage test completed with 32 samples between 19.649 and 19.652 V and no profile change. A second charger is covered below.
 
 The app's charge curve ran during the same charge and was compared with this log in its 16 bands from 25 to 100%, using only log readings above 0.1 W as the app does. Mean power agreed within 2.0% in 15 bands. The 60–64% band differed by 4.4% (38.03 W in the app, 36.44 W in the log), because the log caught the short load burst in one of only nine readings. Peak temperature agreed within 0.1 °C and peak bank spread within 3 mV. The app covered 123.6 minutes against about 126 in the log, with the largest shortfall in the first band. Both read AppleSMC, so this checks the app's averaging and banding, not absolute accuracy.
 
@@ -140,6 +142,26 @@ The separate 30 s AppleSMC log had no gaps, but its battery power read 7 to 11% 
 
 The running app's Energy tab covered 20,309 s of this session. It showed 45.786 Wh of system energy and 45.683 Wh from the battery. Both counters gave about 45.86 Wh for the same period, so the app was 0.15% and 0.4% lower. The counter values at the start and end were interpolated between updates.
 
+### Charging from 29 to 93% on a second charger
+
+On 23 December 2026 the M5 MacBook Air charged on the Advan charger from 08:09. The log used the same 30 s AppleSMC readings and had no gaps. Low Power Mode was on from about 08:13. The rows stop before a reconnect test at 93%.
+
+| Level | Readings | Time | Mean battery W | Mean battery A | Mean input W | Mean system W | Peak °C |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 29–48% | 26 | 08:09–08:22 | 50.76 | 4.194 | 55.68 | 4.52 | 34.0 |
+| 48–71% | 43 | 08:22–08:43 | 38.00 | 3.054 | 41.81 | 3.43 | 34.0 |
+| 72–76% | 11 | 08:44–08:49 | 30.71 | 2.396 | 34.07 | 3.07 | 33.0 |
+| 77–89% | 36 | 08:49–09:07 | 26.53 | 2.027 | 30.20 | 3.23 | 32.5 |
+| 90–93% | 13 | 09:07–09:13 | 20.45 | 1.534 | 25.07 | 4.10 | 32.1 |
+
+The declines near 12.81 V from 72% and near 13.33 V from 90% matched the Apple charger, with system power near 3 to 4 W. The earlier decline near 12.50 V could not be compared, because the charger had already limited the current. Levels above 94% were not recorded on this charger.
+
+**Profile change.** Between 08:22:10 and 08:22:40, at 48%, the charger's 20 V profile fell from 2.99 to 2.24 A without a disconnect, and input power fell from 55.6 to 41.8 W. The cause is unknown. The app counted one profile change and started a new voltage series: its 502 samples at 09:04 match 5 s sampling since the change. Only this one change, at the same voltage, has been observed.
+
+**Reconnect.** At 09:14 the charger was removed for about 11 s. The app counted one disconnect, and its voltage series restarted with 21 samples. The charger offered 2.99 A again. The profile-change count stayed at one, because a reconnect is counted as a disconnect.
+
+**App totals.** After 3,249 s the Energy tab showed 3.187 Wh of system energy, 36.511 Wh of DC input and 33.324 Wh into the battery. Each was within 0.1% of the registry counters over the same period, with the end points interpolated. Mean power in the app's charge curve agreed with the log within 1.6% in the 12 bands from 30 to 89%.
+
 ### Energy totals
 
 On 17 and 18 December 2026 a test harness ran the app's session integration on live AppleSMC readings for about eight hours, at 1 s and at the 5 s Eco interval. Its Wh totals were compared with the running totals in the battery registry's PowerTelemetryData. Those counters add mW about once per second and are published about once per minute, so Wh is taken as their change divided by 3.6 million. The adapter was a 61 W Apple charger.
@@ -160,7 +182,7 @@ On 17 and 18 December 2026 a test harness ran the app's session integration on l
 
 The two intervals that span a source change are skipped by design. Over five hours of mostly sleep, the 1 s total covered 242 of 18,194 s and stayed 0.009 Wh below the system counter. Sleep added no false energy. The DC input counter jumped by an impossible 70,390 Wh during that period, so input was compared only while charging.
 
-The comparison supports the integration, not absolute accuracy. The counters and AppleSMC probably share the same firmware measurements, and no external meter was used. The harness skips the app's plausibility filter and keeps sampling while the display is off, which the app does not. The battery showed 98 to 100% throughout. A later battery-only session covered 100 to 19%, as described above. Charging totals at lower levels are untested. Missing readings are covered only by `--check-session`.
+The comparison supports the integration, not absolute accuracy. The counters and AppleSMC probably share the same firmware measurements, and no external meter was used. The harness skips the app's plausibility filter and keeps sampling while the display is off, which the app does not. The battery showed 98 to 100% throughout. A later battery-only session covered 100 to 19%, as described above. Charging from about 31 to 88% was compared on a second charger. Missing readings are covered only by `--check-session`.
 
 The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. With the fix, five of five removals were counted, as described above.
 
