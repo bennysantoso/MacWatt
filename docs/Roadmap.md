@@ -14,11 +14,11 @@ This list tracks open items only. The [README](../README.md) describes features 
 
 ### 0.4.0 · Battery
 
-- [ ] Record charge levels above 23% on a second adapter and compare the discharge curve with a separate log. Do not assign charging reasons from the observed taper alone.
+- [ ] Record charge levels above 23% on a second adapter. Do not assign charging reasons from the observed taper alone.
 
 ## Deferred work from 0.5.0 onwards
 
-- [ ] Repeat the Wh comparison at lower charge levels.
+- [ ] Repeat the Wh comparison while charging at lower levels.
 - [ ] Validate selected sensor readings across devices. Investigate CPU energy and internal rail identifiers. Document unsupported channels when evidence is insufficient.
 - [ ] Verify temperature grouping and throttling indicators under repeatable workloads. Keep electrical ripple and uncalibrated rail wattage out of the reported measurements.
 

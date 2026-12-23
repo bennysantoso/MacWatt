@@ -111,6 +111,35 @@ The 30-second voltage test completed with 32 samples between 19.649 and 19.652 V
 
 The app's charge curve ran during the same charge and was compared with this log in its 16 bands from 25 to 100%, using only log readings above 0.1 W as the app does. Mean power agreed within 2.0% in 15 bands. The 60–64% band differed by 4.4% (38.03 W in the app, 36.44 W in the log), because the log caught the short load burst in one of only nine readings. Peak temperature agreed within 0.1 °C and peak bank spread within 3 mV. The app covered 123.6 minutes against about 126 in the log, with the largest shortfall in the first band. Both read AppleSMC, so this checks the app's averaging and banding, not absolute accuracy.
 
+### Discharging from 100 to 19%
+
+On 23 December 2026 the same Mac ran on battery from 02:17 to 07:56 with the display on. An artificial CPU load kept power near 9 W until 22%, after a few minutes of adjustment at 100%. It then idled near 3 W. The app's discharge curve was compared with the battery registry's running discharge counter, read every 30 s. The counter adds mW about once per second, as described under Energy totals.
+
+| Level | App mean W | Counter mean W | Difference |
+|---|---:|---:|---:|
+| 95–99% | 9.01 | 9.05 | -0.4% |
+| 90–94% | 8.73 | 8.81 | -0.9% |
+| 85–89% | 9.07 | 9.11 | -0.4% |
+| 80–84% | 8.79 | 8.90 | -1.2% |
+| 75–79% | 8.73 | 8.87 | -1.6% |
+| 70–74% | 8.83 | 8.91 | -0.9% |
+| 65–69% | 8.73 | 8.81 | -0.9% |
+| 60–64% | 8.81 | 8.88 | -0.8% |
+| 55–59% | 8.75 | 8.84 | -1.0% |
+| 50–54% | 9.29 | 9.10 | +2.1% |
+| 45–49% | 8.92 | 8.85 | +0.8% |
+| 40–44% | 8.90 | 8.86 | +0.5% |
+| 35–39% | 8.93 | 8.93 | -0.0% |
+| 30–34% | 8.89 | 8.94 | -0.6% |
+| 25–29% | 8.87 | 8.97 | -1.1% |
+| 20–24% | 3.61 | 3.68 | -2.0% |
+
+The 100% and 15–19% bands were left out because the counter readings did not cover them fully. Band edges in the counter are accurate to about a minute.
+
+The separate 30 s AppleSMC log had no gaps, but its battery power read 7 to 11% above the app in the bands from 25 to 99%. The counter agrees with the app, so that log is biased. Each reading ran a full sensor sweep, whose own load probably raised the value it recorded. This was not isolated. Pack temperature peaked at 31.5 °C, and peak temperatures agreed with the app within 0.1 °C. All sources probably share firmware measurements, so this checks the app's averaging, not absolute accuracy.
+
+The running app's Energy tab covered 20,309 s of this session. It showed 45.786 Wh of system energy and 45.683 Wh from the battery. Both counters gave about 45.86 Wh for the same period, so the app was 0.15% and 0.4% lower. The counter values at the start and end were interpolated between updates.
+
 ### Energy totals
 
 On 17 and 18 December 2026 a test harness ran the app's session integration on live AppleSMC readings for about eight hours, at 1 s and at the 5 s Eco interval. Its Wh totals were compared with the running totals in the battery registry's PowerTelemetryData. Those counters add mW about once per second and are published about once per minute, so Wh is taken as their change divided by 3.6 million. The adapter was a 61 W Apple charger.
@@ -131,7 +160,7 @@ On 17 and 18 December 2026 a test harness ran the app's session integration on l
 
 The two intervals that span a source change are skipped by design. Over five hours of mostly sleep, the 1 s total covered 242 of 18,194 s and stayed 0.009 Wh below the system counter. Sleep added no false energy. The DC input counter jumped by an impossible 70,390 Wh during that period, so input was compared only while charging.
 
-The comparison supports the integration, not absolute accuracy. The counters and AppleSMC probably share the same firmware measurements, and no external meter was used. The harness skips the app's plausibility filter and keeps sampling while the display is off, which the app does not. The battery showed 98 to 100% throughout, so lower charge levels are untested. Missing readings are covered only by `--check-session`.
+The comparison supports the integration, not absolute accuracy. The counters and AppleSMC probably share the same firmware measurements, and no external meter was used. The harness skips the app's plausibility filter and keeps sampling while the display is off, which the app does not. The battery showed 98 to 100% throughout. A later battery-only session covered 100 to 19%, as described above. Charging totals at lower levels are untested. Missing readings are covered only by `--check-session`.
 
 The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. With the fix, five of five removals were counted, as described above.
 
