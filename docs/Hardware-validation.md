@@ -209,6 +209,31 @@ The SMC index returned 1,764 entries with 37 lookup errors. Every AppleSMC key t
 
 Adapter readings, charging, the voltage test and the menu bar app's charts were not tested on this Mac.
 
+### MacBook Pro M5
+
+On 25 December 2026 a local 0.4.0-dev build from commit b7b16fc ran on a MacBook Pro M5 (Mac17,2) with macOS 27.3.1 (26C91). It was built with rustc 1.101.0. All 12 unit tests passed. The Mac was charging at 75% on a 68 W adapter, with 22 cycles and a raw maximum of 6,362 of 6,249 design mAh (101.8%). The app ran `--check-session`, `--check-profile-stress`, `--check-live`, `--check` and `--check-adapter`, and all five passed. The bundled Probe ran `--hardware 3 1000`.
+
+| Provider | MacBook Pro M5 candidates | Changed between readings | MacBook Air M5 candidates |
+|---|---:|---:|---:|
+| AppleSMC | 318 | 257 | 299 |
+| IOHID temperature | 47 | 35 | 47 |
+| IOHID voltage | 42 | 36 | 42 |
+| IOHID current | 39 | 31 | 39 |
+| IOReport Energy Model | 169 | 1 | 167 |
+| IOReport CPU Stats | 72 | 41 | 72 |
+| IOReport GPU Stats | 133 | 31 | 133 |
+
+The SMC index returned 2,906 entries with 38 lookup errors. Every AppleSMC key the app reads for power and battery was present and numeric. Over three rounds B0AV × B0AC matched B0AP within 0.96 mW, the bank sum matched B0AV within 1 mV and VD0R × ID0R matched PDTR within 1.3 mW.
+
+- The selected profile was 20 V at 3.4 A and matched one controller row. The registry snapshot showed 60.2 W input, 54.5 W to the battery and 5.7 W system load.
+- The live check read 16 AppleSMC samples with 15 changes at a mean interval of 1.002 s and a maximum of 1.039 s.
+- The 30-second voltage test completed with 32 samples from 19.990 to 20.000 V, a standard deviation of 2.6 mV and no profile changes.
+- Bank spread was 6 to 7 mV. Pack temperature was about 36 °C.
+- As on the other two Macs, only GPU Energy changed. CPU Energy showed no positive delta.
+- Three of the six candidate cell currents were numeric: 1,803, 2,137 and 2,478 mA against a pack current of 4,290 mA. Their meaning is not established.
+
+Battery operation, the two-minute battery check, a full charge curve and the menu bar app's windows were not tested on this Mac.
+
 ### Reproduction and design boundary
 
 Run sh build.sh --test with rustc on PATH or via RUSTC. Run ./macwatt --discover 20 1000 as a normal user. This prints the current inventory and aggregate checks without saving samples. Different workloads, power sources and OS versions will change counts. The load trial was a separate experiment and is not triggered by the CLI. No external calibration, high-frequency ripple, sustained throttling, or isolated rail attribution was demonstrated.
