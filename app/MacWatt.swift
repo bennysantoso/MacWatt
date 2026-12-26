@@ -93,12 +93,16 @@ final class Monitor: ObservableObject {
     private var previousGapLimit = 0.0
     @Published var eco = true { didSet { if oldValue != eco { schedule() } } }
     var panelOpen = false { didSet { if oldValue != panelOpen { schedule() } } }
-    var dashboardOpen = false { didSet { if oldValue != dashboardOpen { schedule() } } }
+    var dashboardOpen = false { didSet { if oldValue != dashboardOpen { schedule(); updateApps() } } }
+    let apps = AppMonitor()
+    var appsTabOpen = false { didSet { updateApps() } }
+    private func updateApps() { apps.active = dashboardOpen && appsTabOpen && !displayAsleep }
     fileprivate var slow: Bool { eco && !panelOpen && !dashboardOpen }
     private var displayAsleep = false
     func screenSleep(_ asleep: Bool) {
         generation += 1
         displayAsleep = asleep
+        updateApps()
         if asleep {
             timer.schedule(deadline: .distantFuture)
             stats.breakContinuity()
@@ -374,6 +378,7 @@ final class StatusController: NSObject, NSPopoverDelegate {
     @objc private func closed(_ note: Notification) {
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
         monitor.dashboardOpen = false
+        monitor.appsTabOpen = false
         if monitor.test.active { monitor.test.stop("Dashboard closed") }
         let closing = window
         window = nil
@@ -641,7 +646,33 @@ struct MacWattApp {
             guard check.profileChanges == 1, check.samples == 1, !trial.active else { exit(8) }
             adapter.voltage = 9
             guard !adapter.matchedProfile else { exit(9) }
+            // 20 V to 9 V: the menu can lag the voltage, and a transition can fail SMC validation.
+            var late = adapter, invalid = adapter, settled = adapter, unplugged = adapter
+            late.limit = 60; invalid.smc = 0
+            settled.nominalVoltage = 9; settled.limit = 27
+            unplugged.external = 0; unplugged.voltage = 0
+            adapter.voltage = 19.8
+            for (frames, changes) in [([adapter,late,settled],1), ([adapter,invalid,settled],1),
+                                      ([adapter,late,adapter],0), ([adapter,unplugged,settled],0)] {
+                var counter = SessionStats()
+                for (i,frame) in frames.enumerated() {
+                    counter.add(frame,maxGap:2,time:Double(i),date:start.addingTimeInterval(Double(i)))
+                }
+                guard counter.profileChanges == changes else { exit(15) }
+            }
             guard BatteryProfile.check(), ChargingTrend.check() else { exit(7) }
+            guard AppLedger.check() else { exit(13) }
+            // Apps are scanned only while their tab is visible and the display is awake.
+            monitor.dashboardOpen = true
+            guard !monitor.apps.active else { exit(14) }
+            monitor.appsTabOpen = true
+            guard monitor.apps.active else { exit(14) }
+            monitor.screenSleep(true)
+            guard !monitor.apps.active else { exit(14) }
+            monitor.screenSleep(false)
+            guard monitor.apps.active else { exit(14) }
+            monitor.dashboardOpen = false
+            guard !monitor.apps.active else { exit(14) }
             print("Battery, session and scheduling checks passed")
             exit(0)
         }
@@ -696,6 +727,28 @@ struct MacWattApp {
             }
             exit(2)
         }
+        if CommandLine.arguments.contains("--check-apps") {
+            var ledger = AppLedger(), usage = [Double](repeating:0,count:5), cost = 0.0
+            for round in 0..<2 {
+                if round > 0 { Thread.sleep(forTimeInterval:5) }
+                guard mw_usage(&usage) == 1 else { exit(2) }
+                let before = usage[0]
+                let scan = AppScan.read()
+                guard mw_usage(&usage) == 1 else { exit(2) }
+                cost = usage[0]-before
+                print("Scan",round,scan.cpu.count,"readable",scan.unreadable,"unreadable",scan.gpu?.count ?? 0,"GPU clients",number(cost*1000," ms CPU"))
+                ledger.add(scan)
+            }
+            var p = Power()
+            print("Source",mw_power(&p) == 1 ? (p.plugged ? "adapter" : "battery") : "unknown",
+                  "· Low Power Mode",ProcessInfo.processInfo.isLowPowerModeEnabled ? "on" : "off")
+            print("CPU total",number(ledger.watts," W",3),"over",number(ledger.window," s",2))
+            for sort in [AppSort.cpu,.gpu] {
+                print("By",sort.rawValue)
+                for row in ledger.top(sort,5) { print(" ",row.app.name,number(row.watts," W",3),number(row.gpu," % GPU")) }
+            }
+            exit(ledger.watts.isFinite && ledger.watts > 0 ? 0 : 1)
+        }
         if CommandLine.arguments.contains("--check") {
             var p = Power()
             let ok = mw_power(&p) == 1
@@ -728,10 +781,12 @@ struct SessionStats {
     var low = Double.infinity, high = -Double.infinity, drop = Double.nan
     var deviation: Double { samples > 1 ? sqrt(max(0,sumSquares / Double(samples))) : .nan }
     private var wasPlugged: Bool?
-    mutating func breakContinuity() { last = nil; wasPlugged = nil; chargingTrend = ChargingTrend() }
+    private var lastMatched: Power? // Kept through mismatched readings while the adapter stays connected.
+    mutating func breakContinuity() { last = nil; wasPlugged = nil; lastMatched = nil; chargingTrend = ChargingTrend() }
     private mutating func trackSource(_ p: Power) {
         guard p.external == 0 || p.external == 1 else { return }
         if wasPlugged == true && !p.plugged { disconnects += 1 }
+        if !p.plugged { lastMatched = nil }
         wasPlugged = p.plugged
     }
     mutating func add(_ reading: Power?, maxGap: Double, time: Double = ProcessInfo.processInfo.systemUptime, date: Date = Date()) {
@@ -752,7 +807,8 @@ struct SessionStats {
         }
         trackSource(p)
         if p.plugged {
-            let changed = last.map { p.changedProfile(from:$0.0) } ?? false
+            let changed = lastMatched.map { p.changedProfile(from:$0) } ?? false
+            if p.matchedProfile { lastMatched = p }
             if changed { profileChanges += 1 }
             if changed || (last.map({ !$0.0.plugged || abs($0.0.voltage-p.voltage)>1 }) ?? true) {
                 samples = 0; mean = 0; sumSquares = 0; low = .infinity; high = -.infinity; drop = .nan
@@ -841,6 +897,7 @@ final class Explorer: ObservableObject {
     @Published var confirmReset = false
     @Published var channelIndex = 0
     @Published var batteryTab = 0
+    @Published var appSort = AppSort.cpu
     @Published var login = SMAppService.mainApp.status
     @Published var loginError = ""
 
@@ -911,11 +968,16 @@ struct Dashboard: View {
                 Text("Energy").tag(0)
                 Text("Charger").tag(1)
                 Text("Battery").tag(5)
+                Text("Apps").tag(6)
                 Text("Sensors").tag(2)
                 Text("Test").tag(4)
                 Text("Settings").tag(3)
             }.pickerStyle(.segmented).labelsHidden()
-            if explorer.tab == 5 {
+            if explorer.tab == 6 {
+                AppsView(apps:model.apps, load:model.power?.live == true ? model.power?.load ?? .nan : .nan, sort:$explorer.appSort)
+                    .onAppear { model.appsTabOpen = true }
+                    .onDisappear { model.appsTabOpen = false }
+            } else if explorer.tab == 5 {
                 Picker("Battery view", selection:$explorer.batteryTab) {
                     Text("Overview").tag(0)
                     Text("Charge curve").tag(1)
@@ -1061,9 +1123,9 @@ struct Dashboard: View {
                     Spacer()
                     Button("Reset session") { explorer.confirmReset = true }
                         .confirmationDialog("Reset session?",isPresented:$explorer.confirmReset) {
-                            Button("Reset",role:.destructive) { model.stats = SessionStats(); model.refresh() }
+                            Button("Reset",role:.destructive) { model.stats = SessionStats(); model.apps.reset(); model.refresh() }
                         } message: {
-                            Text("Energy totals, voltage statistics and battery curves will be cleared. This cannot be undone.")
+                            Text("Energy totals, app energy, voltage statistics and battery curves will be cleared. This cannot be undone.")
                         }
                 }
             }

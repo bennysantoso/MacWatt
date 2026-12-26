@@ -48,6 +48,94 @@ Only temperature and power-sensor usage pairs are matched. The als-temp service 
 
 The memory target is a physical footprint below 40 MiB once the app has settled after the last window closes. It replaces the earlier 40 MiB RSS target. Two runs of three open and close cycles settled at 37.2 and 37.4 MiB footprint with 82.8 MiB RSS. Footprint two seconds after a close ranged from 39.4 to 41.4 MiB. A vmmap snapshot during the settled minute attributed 37.4 MiB to dirty pages, including 11.6 MiB of live heap. The other 45 MiB or so of RSS is therefore clean memory, mostly file-backed framework pages, and exceeds 40 MiB on its own. Three cycles cannot rule out slow growth over days.
 
+### App power in the background
+
+Measured on 2026-12-25 on the M5 MacBook Pro. In Eco mode macOS attributed 0.41 and 0.28 mW of CPU energy to MacWatt over 56 and 40 seconds. This excludes work outside the process, such as the SMC.
+
+On/off trials cannot confirm a value this small. In the quietest hour of the M5 MacBook Air discharge log, the on-off difference between one-minute blocks varied by about 410 mW. Resolving 0.4 mW against that would take more than 200,000 hours. `tools/poll-cost.sh` polls faster and scales the result instead.
+
+It ran for 90 minutes in the night of 26 December 2026 on the M5 MacBook Pro, on its adapter with the display asleep. 59 of 60 cycles were valid. The first was skipped because the display turned on.
+
+| Polls per second | Median system power added | 95% range | Per poll | Scaled to Eco | Eco range |
+|---:|---:|---|---:|---:|---|
+| 18 | 17 mW | 4 to 26 | 0.97 mJ | 0.19 mW | 0.04 to 0.29 |
+| 143 | 56 mW | 44 to 66 | 0.39 mJ | 0.08 mW | 0.06 to 0.09 |
+
+About 0.01 mW of each Eco value is the tool's own CPU energy. The rest, 0.06 to 0.18 mW, is work outside the process. With the app's own 0.28 to 0.41 mW, background use on this Mac is estimated below 1 mW.
+
+This is an estimate with two limits. A poll cost more at the lower rate, so the scaling is not exactly linear and a poll every 5 s could cost more than either row suggests. The planned statistic was the mean, which gave +180 mW (−105 to +465) and +103 mW (−16 to +222) and resolved nothing. Unrelated activity added up to 8.4 W to single blocks, so the median was chosen after seeing the data. The tool now reports it.
+
+### Temperature groups and steady load
+
+`tools/heat-test.sh` ran for 45 minutes in the same night on the M5 MacBook Pro: three rounds of 240 s on all ten CPU cores and 240 s on the GPU, with 180 s of cooling after each. The table shows the last minute of each load.
+
+| Round | Load | Tp °C | Te °C | Tg °C | System W | Component W |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | CPU | 75.4 | 66.8 | 65.2 | 23.6 | 15.0 |
+| 2 | CPU | 79.6 | 70.8 | 69.1 | 23.9 | 15.3 |
+| 3 | CPU | 83.9 | 74.9 | 73.0 | 24.6 | 15.6 |
+| 1 | GPU | 73.3 | 70.6 | 81.8 | 22.3 | 15.2 |
+| 2 | GPU | 73.6 | 70.9 | 82.4 | 22.4 | 15.2 |
+| 3 | GPU | 71.1 | 68.4 | 79.7 | 22.3 | 14.9 |
+
+Tp was the hottest group in all 72 CPU samples and Tg in all 72 GPU samples. This supports Tp as a CPU group and Tg as a GPU group on this Mac. Te was never the hottest here, because the efficiency cores draw little power.
+
+A separate run on 26 December 2026 loaded each core type for 30 s, twice in different orders. It used background threads for the efficiency cores and four high-priority threads for the performance cores. Heat from earlier steps carried over, so the table compares Te with Tg at the same moment, averaged over the last 15 s.
+
+| Load | Own CPU W | Te − Tg °C, first | Te − Tg °C, second |
+|---|---:|---:|---:|
+| Idle, before | 0.8 | −0.1 | 0.0 |
+| Efficiency cores | 1.2–1.3 | +0.9 | +1.3 |
+| Performance cores | 13.0–13.8 | −1.5 | −1.7 |
+| All cores | 15.2–15.5 | +1.9 | +1.8 |
+
+Te rose above Tg only when the efficiency cores were busy, in both orders. This supports Te as the efficiency-core group on this Mac. The Mac was in light use during this run.
+
+No throttling occurred. The P-core clock stayed at 4.24 to 4.25 GHz, work rates stayed within about 2% and macOS reported a nominal thermal state throughout. The MacBook Air in the next section did throttle.
+
+CPU energy for the same work rose with temperature, from 13.6 W at 44 °C to 15.7 W at 85 °C. Compare app power only at similar temperatures.
+
+Four of the 72 GPU power samples were wrong while the GPU work rate and system power stayed steady: 145.6, 7.6, 7.5 and 13.6 W against about 15 W. The round 3 GPU mean includes the last one. Sensor details used the same reading.
+
+The cause was found on 26 December 2026. About 2% of reads (57 of 2,728 under steady load) returned the GPU energy counter as it was at the previous read. A stale value at the end of an interval lowers the result. At the start it adds all energy used since the previous scan. Several readers running at once hide the fault, because they keep the value recent.
+
+Each energy reading now follows two extra reads 10 ms apart. With the same GPU load and 0.1 s intervals, the old code gave 3 wrong results in 62, up to 79.8 W. The new code gave none in 60 when alternated with it, and none in 114 in a separate run, within 14.7 to 16.9 W. The same comparison on two other Macs is in the next section.
+
+### Throttling and app power on three Macs
+
+On 26 December 2026 the same test kit ran on a MacBook Air M5 (Mac17,3, macOS 27.3, 30 W adapter) and a 13-inch MacBook Pro M1 (MacBookPro17,1, macOS 27.2.1, 60 W adapter). Low Power Mode was off. The kit held a build labelled 0.4.0-dev that already included the GPU reading fix. Each load ran for 480 s with 120 s of cooling. Other apps were open on the M1.
+
+**Throttling.** The fanless Air throttled under both loads. The M1 did not.
+
+| Mac and load | Start | Last minute | Work rate | Thermal state |
+|---|---|---|---:|---|
+| Air, CPU | 4.24 GHz, 15.3 W | 3.29 GHz, 8.0 W | −11% | Fair from 130 s |
+| Air, GPU | 11.4 W, peak 12.0 W | 6.4 W | −16% | Fair from 70 s |
+| M1, CPU | 2.98 GHz, 5.3 W | 2.99 GHz, 5.6 W | −1% | Nominal |
+| M1, GPU | 7.0 W | 7.1 W | 0% | Nominal |
+
+macOS never went beyond Fair on the Air, even with the clock 22% lower. Under CPU load the clock had already dropped 8% before the state changed. Under GPU load the state changed about 30 s before power fell. It returned to Nominal 80 s after each load. The app's Thermal pressure row shows this state, so Nominal does not rule out early throttling and Fair can mean a large slowdown.
+
+**Temperature groups.** On the Air, Tp was hottest in all 48 CPU samples and Tg in all 48 GPU samples, as on the M5 MacBook Pro. The M1 has no Tg group, and Tp was the hotter of its two groups under both loads.
+
+**GPU readings.** Old and new code alternated under the same GPU load. The old code was wrong on both Macs and the new code on neither.
+
+| Mac | Old code, wrong | Highest | New code, wrong |
+|---|---:|---:|---:|
+| MacBook Air M5 | 3 of 110 | 58 W against 11 W | 0 of 100 |
+| MacBook Pro M1 | 3 of 90 | 44 W against 7 W | 0 of 80 |
+
+**Power by app.** `--check-apps` ran during both loads. The test ran in Terminal, which ranked first by CPU power under CPU load and by GPU time under GPU load.
+
+| Mac | CPU load, app power | Rise in system load | GPU load, GPU time |
+|---|---:|---:|---:|
+| MacBook Air M5 | 10.2 W | 14.1 W | 98.4% |
+| MacBook Pro M1 | 5.7 W | 10.7 W | 95.3% |
+
+App power covered about 72% of the added system power on the Air and 53% on the M1. Compare apps on the same Mac, not watts between Mac models. The scan read 408 to 522 processes and could not read 243 to 314 others.
+
+**CPU Energy.** The IOReport channel stayed at zero on both M5 Macs under CPU load and on the M1 while other apps kept it busy. It is documented as unsupported in the [sensor notes](../SENSORS.md#unsupported-channels).
+
 ### Charging near full
 
 On 17 December 2026 the battery charged from 95 to 100% on a 61 W Apple charger at its 20 V, 59.8 W profile. The battery registry was read every 30 s, and it updated about once a minute. Power is its pack voltage times current.
@@ -186,6 +274,47 @@ The comparison supports the integration, not absolute accuracy. The counters and
 
 The running app counted one of two adapter removals. A reading rejected just after unplugging can clear the previous power source, which reproduces the missed count in `--check-session`. With the fix, five of five removals were counted, as described above.
 
+### Power by app
+
+Measured on 2026-12-25 on the M5 MacBook Pro running macOS 27.3.1 with a charger connected and, as later established, Low Power Mode on. Each load ran for about nine seconds and was averaged over the last six. System load is AppleSMC PSTR.
+
+| Load | System load | Sum of per-process CPU energy |
+| --- | --- | --- |
+| Idle, before and after | 5.77 and 5.09 W | 0.19 and 0.08 W |
+| One busy thread | 6.87 W | 0.92 W |
+| Four busy threads | 9.23 W | 2.68 W |
+| One busy thread at background priority | 5.44 W | 0.15 W |
+| Metal compute loop | 15.37 W | 0.28 W |
+
+- Each normal busy thread added about 0.63 W. The background thread also used a full core but only 0.07 W.
+- Four threads raised system load by about 3.8 W and app energy by 2.5 W. The counters do not cover all the power a load causes.
+- GPU work did not appear in the energy counters. GPU time showed the Metal loop busy for about 93% of a four-second interval.
+- 290 of about 800 processes were unreadable without administrator access. Their GPU time was still readable, for example WindowServer.
+- One scan of processes and GPU clients cost 8 to 9 ms of CPU time, or about 0.2% of one core at the five-second interval.
+
+The same loads were repeated on battery at 99% charge with Low Power Mode off, one run each.
+
+| Load on battery | System load | Sum of per-process CPU energy |
+| --- | --- | --- |
+| Idle | 3.83 W | 0.06 W |
+| One busy thread | 10.62 W | 3.95 W |
+| Metal compute loop | 23.25 W | 0.54 W |
+
+- The busy thread used 3.76 W here against 0.63 W in the first run. System load rose by 6.8 W against 1.1 W, so both sources show the difference. Low Power Mode explains it, not the charger.
+
+| One busy thread, fixed work | CPU power | Clock | Work rate |
+| --- | --- | --- | --- |
+| Battery, normal | 3.67 W | 4.52 GHz | 69.3 M/s |
+| Charger, normal | 3.63 and 3.65 W | 4.51 GHz | 69.1 and 69.5 M/s |
+| Charger, Low Power Mode, two runs | 0.65 W | 2.22 GHz | 34.1 and 34.0 M/s |
+| Charger, normal, background priority | 0.13 W | 1.76 GHz | 25.8 M/s |
+
+- Low Power Mode halved the speed and cut CPU energy for the same work by about 64%. That excludes the display and other parts, which stay on longer.
+- Compare watts only between runs with the same power mode. The Apps tab and `--check-apps` show it.
+- `--check-apps` read 510 processes and 49 GPU clients on battery and showed the Metal loop at 95% GPU time.
+
+Sustained loads on two other Macs are covered in [Throttling and app power on three Macs](#throttling-and-app-power-on-three-macs).
+
 ### MacBook Pro M1
 
 On 21 December 2026 the 0.4.0-dev pre-release ran on a 13-inch MacBook Pro M1 (MacBookPro17,1) with macOS 27.2.1 (26B131). It was on battery at 31%, with 991 cycles and a raw maximum of 4,218 of 5,103 design mAh. The bundled Probe ran a 10-second live check and `--hardware 3 1000`.
@@ -207,7 +336,7 @@ The SMC index returned 1,764 entries with 37 lookup errors. Every AppleSMC key t
 - The six candidate cell currents were unavailable.
 - The battery registry snapshot was 48 s old during the scan and reported −21.9 W while AppleSMC read −7.7 W. On M5 the registry updated about once a minute, so this age is probably normal and the two values cover different moments. The app uses the live AppleSMC values when they pass validation.
 
-Adapter readings, charging, the voltage test and the menu bar app's charts were not tested on this Mac.
+On 26 December 2026 adapter readings worked on this Mac: a 20 V, 3 A profile was matched and VD0R × ID0R agreed with PDTR within 12 mW. The voltage test and the menu bar app's charts were not tested.
 
 ### MacBook Pro M5
 
@@ -236,6 +365,6 @@ Battery operation, the two-minute battery check, a full charge curve and the men
 
 ### Reproduction and design boundary
 
-Run sh build.sh --test with rustc on PATH or via RUSTC. Run ./macwatt --discover 20 1000 as a normal user. This prints the current inventory and aggregate checks without saving samples. Different workloads, power sources and OS versions will change counts. The load trial was a separate experiment and is not triggered by the CLI. No external calibration, high-frequency ripple, sustained throttling, or isolated rail attribution was demonstrated.
+Run sh build.sh --test with rustc on PATH or via RUSTC. Run ./macwatt --discover 20 1000 as a normal user. This prints the current inventory and aggregate checks without saving samples. Different workloads, power sources and OS versions will change counts. The load trial was a separate experiment and is not triggered by the CLI. No external calibration, high-frequency ripple or isolated rail attribution was demonstrated.
 
 The HTML design preview contains synthetic values. It has no sensor connection. The proposed app uses a Rust sampler and native macOS menu bar interface. Always show age and unavailable states, and avoid polling the full inventory for Mini mode.

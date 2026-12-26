@@ -38,3 +38,20 @@ The Rust sampler uses a monotonic clock, skips missed deadlines and breaks chang
 The separate hardware.rs module consumes a synchronous native callback from hardware.m. It tracks numeric, changing, missing and zero-only channels separately. Use --discover for the inventory. A question mark marks inferred units. Unmapped scalar types (flt, ioft, si32 and similar) identify encodings only. A device can expose many aliases for the same measurement. Do not sum overlapping power or temperature groups.
 
 See [Hardware validation](docs/Hardware-validation.md) for actual scope, measured results and unresolved channels.
+
+## Unsupported channels
+
+| Channel | Evidence | Decision |
+| --- | --- | --- |
+| IOReport CPU Energy | Zero under CPU load on two M5 Macs and on a busy M1 | Not a CPU power reading. The Apps tab uses per-process energy instead. |
+| IOReport ANE, DRAM | Zero in every scan on the M5 Macs, and not found on the M1 | Not reported. |
+| IOHID voltage and current services | No documented rail names or units, some implausible values | Listed as raw values. No rail power is calculated. |
+| Electrical ripple | Readings change about once a second | Cannot be measured with these sensors. |
+
+## Per-app counters
+
+| Source | Field | Use |
+| --- | --- | --- |
+| proc_pid_rusage, RUSAGE_INFO_V6 | ri_energy_nj | Cumulative CPU energy in nanojoules. Readable for processes of the same user. Does not include GPU work. |
+| AGX user clients under IOAccelerator | AppUsage, accumulatedGPUTime | Cumulative GPU time in nanoseconds. Readable for all processes. Time is not power. |
+| responsibility_get_pid_responsible_for_pid | process ID | Undocumented. Groups helpers under an app. Without it MacWatt groups by app bundle path. |

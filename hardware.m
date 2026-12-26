@@ -298,6 +298,13 @@ void hardware_scan(unsigned rounds, unsigned ms, Sink send, void *ctx) {
         }
         for(int i=0;i<3;i++){
             if(!subs[i] || !active[i])continue;
+            // About 2% of energy reads repeat the value of the previous read, however old it is.
+            // Two extra reads keep that value recent, so a repeat costs milliseconds, not seconds.
+            for(int extra=0;i==0 && extra<2;extra++){
+                CFTypeRef unused=r.sample(subs[i],active[i],NULL);
+                if(unused)CFRelease(unused);
+                usleep(10000);
+            }
             NSDictionary *now=CFBridgingRelease(r.sample(subs[i],active[i],NULL));
             double t=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1e9;
             if(last[i] && now){
